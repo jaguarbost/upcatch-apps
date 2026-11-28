@@ -92,12 +92,12 @@ export class NativeFriendInvites {
       if (this.version !== version) return
       // A tombstone prevents metadata recovery from replaying a terminal result
       // if metadata cleanup is interrupted. Retry cleanup on the next foreground.
-      await this.store.set({ key: CLEANUP, value: JSON.stringify({ memberId: user.id, token }) })
+      await this.store.set({ key: CLEANUP, value: JSON.stringify({ memberId: user.id, token: metadata ?? token }) })
       await this.store.remove({ key: FRIEND_INVITE_STORAGE })
       await this.store.remove({ key: OWNER })
     })
     if (!await this.sameAccount(user.id, version)) return null
-    if (metadata === token) await this.cleanMetadata(user.id, token, version)
+    if (metadata) await this.cleanMetadata(user.id, metadata, version)
     return await this.sameAccount(user.id, version) ? result : null
   }
   private async cleanMetadata(memberId: string, token: string, version: number) {

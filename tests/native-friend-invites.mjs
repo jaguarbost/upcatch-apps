@@ -122,6 +122,18 @@ test('interrupted metadata cleanup never replays a terminal claim on foreground'
   assert.equal(f.values.has(shared.FRIEND_INVITE_STORAGE), false)
 })
 
+test('handling a newer link also clears older signup metadata rather than claiming two different invitations', async () => {
+  for (const cleanupError of [false, true]) {
+    const f = fixture({ cleanupError })
+    await f.manager.capture(OTHER, 'member-a')
+    await f.manager.redeem(true)
+    assert.deepEqual(f.calls[0], ['redeem_friend_invite', { p_token: OTHER }])
+    await f.manager.redeem(true)
+    assert.equal(f.calls.length, 1)
+    if (!cleanupError) assert.equal(f.metadataByMember.get('member-a'), null)
+  }
+})
+
 test('personal share preparation uses the RPC URL and never substitutes an untracked landing link', async () => {
   let current = 'a', fail = false
   const client = { auth: { getSession: async () => ({ data: { session: { user: { id: current } } } }) }, rpc: async name => { assert.equal(name, 'create_friend_invite'); return { data: fail ? null : { token: TOKEN, expires_at: '2099-01-01T00:00:00Z' }, error: fail } } }
