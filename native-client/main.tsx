@@ -7,6 +7,8 @@ import { PrimaryButton } from '@/components/upcatch/primitives'
 import { createNativeRuntime } from '@/lib/native/runtime'
 import type { NativeAuthReturn } from '@/lib/native/return-links'
 import { parseUpCatchAppLink } from '@/lib/app-links'
+import { parseFriendInviteLink } from '@/lib/friend-invites'
+import { nativePushLink } from '@/lib/native/push-links'
 import type { LiveBootstrap } from '@/lib/live-model'
 import { listenForNativePushTaps } from '@/lib/push-client'
 import { App } from '@capacitor/app'
@@ -144,6 +146,13 @@ function NativeClient() {
         const openAppLink = (raw: string) => {
           const destination = parseUpCatchAppLink(raw)
           if (!destination || !mounted) return
+          const invite = parseFriendInviteLink(raw)
+          if (invite) {
+            void current.friendInvites.capture(invite, renderedMember.current).then(() => {
+              if (mounted) window.dispatchEvent(new Event('upcatch:friend-invite'))
+            }).catch(() => { if (mounted) setNotice('Your invitation could not be saved. Reopen the link to retry.') })
+            return
+          }
           pendingAppPath.current = destination
           if (renderedMember.current) {
             navigate(destination, true)
@@ -169,12 +178,8 @@ function NativeClient() {
         }
         // A stalled notification SDK must not hold up account restoration.
         void listenForNativePushTaps((route, chat, post, peer) => {
-          if (route === 'wall' || route === 'nudges' || route === 'notifications') openAppLink(`uk.co.upcatch.app://app/${route}`)
-          if (route === 'messages') {
-            const query = chat === 'scheduled' && post ? `?chat=scheduled&post=${encodeURIComponent(post)}`
-              : chat === 'friend' && peer ? `?chat=friend&peer=${encodeURIComponent(peer)}` : '?chat=live'
-            openAppLink(`uk.co.upcatch.app://app/messages${query}`)
-          }
+          const link = nativePushLink(route, chat, post, peer)
+          if (link) openAppLink(link)
           void refresh(current)
         }).then(release => {
           if (mounted) releasePush = release

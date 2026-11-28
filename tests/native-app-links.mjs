@@ -8,7 +8,9 @@ const compiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
 const exports = {}
-new Function('exports', compiled)(exports)
+const invites = {}
+new Function('exports', ts.transpileModule(await readFile('lib/friend-invites.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)(invites)
+new Function('require', 'exports', compiled)(() => invites, exports)
 const { parseUpCatchAppLink } = exports
 
 test('native nudge links resolve to the app screen without accepting foreign origins', () => {

@@ -241,7 +241,7 @@ export function Onboarding() {
           </StepShell>
         )}
 
-        {current === 'permissions' && <StepShell title="Find your people nearby" hint="One quick step to find your area."><OnboardingPermissions onLocation={()=>setStep(3)}/></StepShell>}
+        {current === 'permissions' && <StepShell title="Get ready to meet" hint="Set your location and turn on pairing alerts."><OnboardingPermissions onLocation={()=>setStep(3)}/></StepShell>}
         {current === 'photo' && (
           <StepShell title="Add a clear photo" hint="A real, recent face photo helps people recognise you at the venue.">
             {live && <>

@@ -4,13 +4,16 @@ import { MobileApi } from './api-client'
 import { createNativeAuthClient, type NativeAuthConfig } from './auth-client'
 import { NativeAuthFlow } from './auth-flow'
 import { NativeSessionManager } from './session-manager'
+import { Preferences } from '@capacitor/preferences'
+import { NativeFriendInvites } from './friend-invites'
 
 export type NativeRuntimeConfig = NativeAuthConfig & { apiBaseUrl: string }
 
 export async function createNativeRuntime(config: NativeRuntimeConfig, clearAccountState: () => void | Promise<void>) {
   const supabase = await createNativeAuthClient(config)
   const api = new MobileApi(config.apiBaseUrl, supabase.auth)
-  const session = new NativeSessionManager(supabase.auth, api, SecureStorage, detachPush, clearAccountState)
-  const authFlow = new NativeAuthFlow(supabase.auth, session, SecureStorage)
-  return { supabase, api, session, authFlow }
+  const friendInvites = new NativeFriendInvites(Preferences, supabase)
+  const session = new NativeSessionManager(supabase.auth, api, SecureStorage, detachPush, clearAccountState, () => friendInvites.clear())
+  const authFlow = new NativeAuthFlow(supabase.auth, session, SecureStorage, () => friendInvites.tokenForSignup())
+  return { supabase, api, session, authFlow, friendInvites }
 }

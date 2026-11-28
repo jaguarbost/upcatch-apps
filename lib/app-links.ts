@@ -1,8 +1,12 @@
+import { parseFriendInviteLink } from './friend-invites.ts'
+
 const PUBLIC_ORIGIN = 'https://www.upcatch.uk'
 const NATIVE_SCHEME = 'uk.co.upcatch.app:'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export function parseUpCatchAppLink(raw: string): string | null {
+  const invite=parseFriendInviteLink(raw)
+  if(invite)return '/app?'+new URLSearchParams({invite})
   let url: URL
   try { url = new URL(raw) } catch { return null }
   if (url.username || url.password || url.hash) return null

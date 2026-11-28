@@ -6,7 +6,7 @@ import ts from 'typescript'
 const source = await readFile('lib/native/auth-flow.ts', 'utf8')
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 
-function fixture(provider = 'google') {
+function fixture(provider = 'google', invite = null) {
   const values = new Map(), calls = []
   let accepted = false
   const store = {
@@ -35,7 +35,7 @@ function fixture(provider = 'google') {
     if (name === './return-links') return links
     throw Error('Unexpected import ' + name)
   }, exports)
-  return { flow: new exports.NativeAuthFlow(auth, session, store), calls, values }
+  return { flow: new exports.NativeAuthFlow(auth, session, store, async () => invite), calls, values }
 }
 
 test('native signup and recovery use the app callback', async () => {
@@ -47,6 +47,15 @@ test('native signup and recovery use the app callback', async () => {
   assert.equal(calls[0][1].options.emailRedirectTo, 'uk.co.upcatch.app://auth/callback')
   assert.equal(calls[1][1].options.emailRedirectTo, 'uk.co.upcatch.app://auth/callback')
   assert.equal(calls[2][2].redirectTo, 'uk.co.upcatch.app://auth/callback?next=reset')
+})
+
+test('native email signup carries only the opaque pending invite token with existing consent metadata', async () => {
+  const token = '11111111-1111-4111-8111-111111111111'
+  const { flow, calls } = fixture('email', token)
+  await flow.signUp('a@example.com', 'long-password', true)
+  assert.equal(calls[0][1].options.data.upcatch_invite_token, token)
+  assert.equal(calls[0][1].options.data.terms_version, '2026-09-29')
+  assert.equal('memberId' in calls[0][1].options.data, false)
 })
 
 test('Google terms choice survives a cold return and recovery cannot consume it', async () => {

@@ -10,6 +10,8 @@ import { SafetySheet, type SheetKind } from './safety-sheet'
 import { RequestProfile } from './request-profile'
 import { InviteFriendsButton } from './invite-friends-button'
 import styles from './live-meetup.module.css'
+import { VenueSuggestions } from './venue-suggestions'
+import { venueSuggestionMessage } from '@/lib/venue-suggestions'
 
 export function LiveMeetup() {
   const { state, actions } = useUpCatch()
@@ -69,6 +71,7 @@ export function LiveMeetup() {
       <div className="uc-journey-panel absolute inset-x-0 bottom-20">
         <BottomSheet className="max-h-[68dvh] overflow-y-auto pb-5">
           <div className="flex flex-col gap-3 px-4 pt-3">
+            {state.live && state.liveMatch?.status==='confirmed' && <VenueSuggestions meetupId={state.liveMatch.id} endsAt={state.liveMatch.ends_at} onSuggest={venue=>actions.prepareVenueSuggestion(venueSuggestionMessage(venue),'live',state.liveMatch!.id)} />}
             {arrived ? (
               <div className="flex items-center gap-3 rounded-3xl bg-muted p-3 animate-in fade-in zoom-in-95">
                 <button type="button" aria-label={`View ${m.person.name} profile`} aria-haspopup="dialog" onClick={() => setProfileOpen(true)} className="press shrink-0 rounded-full focus-visible:ring-2 focus-visible:ring-primary"><PersonAvatar photo={m.person.photo} initials={m.person.initials} size={56} ring={partnerHere} /></button>
@@ -126,7 +129,7 @@ export function LiveMeetup() {
             ) : (
               <PrimaryButton onClick={actions.imHere} className={cn('w-full', nearlyThere && 'animate-pulse')}>
                 <MapPin className="size-5" aria-hidden="true" />
-                {nearlyThere ? 'Looks like you’re here — tap' : 'I’m here'}
+                I reached
               </PrimaryButton>
             )}
 

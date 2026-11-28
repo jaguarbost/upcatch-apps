@@ -5,6 +5,8 @@ import ts from 'typescript'
 
 const nudgeExpiry = {}
 new Function('exports', ts.transpileModule(await readFile('lib/nudge-expiry.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)(nudgeExpiry)
+const venueSuggestions = {}
+new Function('exports', ts.transpileModule(await readFile('lib/venue-suggestions.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)(venueSuggestions)
 
 // Exercise component events and effects without claiming an installed-device test.
 async function fixture(path, imports = {}) {
@@ -13,6 +15,7 @@ async function fixture(path, imports = {}) {
   const react = {
     createContext: () => ({ Provider: 'ContextProvider' }),
     useMemo: fn => fn(),
+    useId: () => 'test-panel',
     useState(initial) {
       const index = cursor++
       if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial
@@ -41,8 +44,12 @@ async function fixture(path, imports = {}) {
     './invite-friends-button': { InviteFriendsButton: 'InviteFriendsButton' },
     './live-meetup.module.css': { default: { becomeFriends: 'becomeFriends' } },
     '@/components/account/photo-crop': { PhotoCrop: 'PhotoCrop' },
+    './onboarding-push-choice': { OnboardingPushChoice: 'OnboardingPushChoice' },
     '@/lib/nudge-expiry': nudgeExpiry,
     './use-nudge-clock': { useNudgeClock: () => Date.now() },
+    './venue-suggestions': { VenueSuggestions: 'VenueSuggestions' },
+    './discovery-plans': { DiscoveryPlans: 'DiscoveryPlans' },
+    '@/lib/venue-suggestions': venueSuggestions,
     ...imports,
   }
   const compiled = ts.transpileModule(await readFile(path, 'utf8'), {
@@ -71,6 +78,71 @@ function text(tree) {
 const person = { id: 'other-member', name: 'Sam', photo: '/api/member-photo?meetup=real', initials: 'SA', interests: ['Coffee'], walkMin: 2, distanceKm: 1 }
 const venue = { walkMin: 2, name: 'Cafe', address: 'Public street' }
 const data = { intentById: () => ({ label: 'Coffee', icon: 'Coffee' }), clockIn: () => '12:00', sharedInterests: () => [] }
+
+test('native pending invite opens the incoming request list and refreshes state without confirming friendship', async t => {
+  const previousWindow = global.window, previousDocument = global.document
+  const calls = []
+  global.window = { addEventListener() {}, removeEventListener() {} }
+  global.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} }
+  t.after(() => { global.window = previousWindow; global.document = previousDocument })
+  const runtime = {
+    friendInvites: { redeem: async completed => { assert.equal(completed, true); return { status: 'pending' } } },
+    supabase: { auth: { getSession: async () => ({ data: { session: { user: { id: 'a' } } } }) }, rpc: async (name, args) => { calls.push([name, args]); return {} } },
+  }
+  const view = await fixture('components/upcatch/native-friend-invite-claim.tsx', {
+    '@capacitor/core': { Capacitor: { isNativePlatform: () => true } },
+    '@/native-client/runtime-store': { getNativeRuntime: () => runtime },
+    './app-provider': { useUpCatch: () => ({ state: { live: { memberId: 'a' }, onboarded: true }, actions: { openFriendRequests: () => calls.push(['openRequests']), showToast() {} } }) },
+  })
+  view.render('NativeFriendInviteClaim')
+  await new Promise(setImmediate)
+  assert.ok(calls.some(([name]) => name === 'openRequests'))
+  assert.deepEqual(calls.find(([name]) => name === 'friend_command')[1], { p_command: 'state', p_value: null })
+  assert.equal(calls.some(([, args]) => args?.p_command === 'confirm'), false)
+  view.close()
+})
+
+test('event invitation stays pending in its friend chat until Accept, then shows It’s on and enters accepted plans', async t => {
+  const previousWindow = global.window, previousDocument = global.document
+  const calls = [], opens = []
+  global.window = { setInterval: () => 1, clearInterval() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() {} }
+  global.document = { visibilityState: 'visible' }
+  t.after(() => { global.window = previousWindow; global.document = previousDocument })
+  const event = { id: 'event-a', title: 'Music night', venue_name: 'Public venue', starts_at: '2099-01-01T19:00:00Z' }
+  let status = 'pending'
+  const client = { rpc: async (name, args) => {
+    calls.push([name, args])
+    if (name === 'respond_discovery_invite') { status = args.p_accept ? 'accepted' : 'declined'; return { error: null } }
+    return { data: [{ id: 'invite-a', friend_id: 'friend-a', friend_name: 'Sam', sender_is_me: false, status, event_data: event }] }
+  } }
+  const imports = {
+    '@/lib/supabase/client': { createClient: () => client },
+    '@/lib/discovery-plans': { discoveryCover: () => '/placeholder.svg' },
+    './app-provider': { useUpCatch: () => ({ state: { live: { timezone: 'Europe/London' } }, actions: { showToast() {}, openFriendChat: id => opens.push(id) } }) },
+  }
+  const view = await fixture('components/upcatch/discovery-plans.tsx', imports)
+  view.render('DiscoveryPlans', { friendId: 'friend-a' })
+  await new Promise(setImmediate)
+  let tree = view.render('DiscoveryPlans', { friendId: 'friend-a' })
+  assert.equal(calls.filter(([name]) => name === 'respond_discovery_invite').length, 0)
+  nodes(tree).find(node => node.type === 'button' && text(node) === 'Accept invite').props.onClick()
+  await new Promise(setImmediate)
+  tree = view.render('DiscoveryPlans', { friendId: 'friend-a' })
+  assert.ok(text(tree).includes("It's on!"))
+  assert.deepEqual(calls.find(([name]) => name === 'respond_discovery_invite')[1], { p_invite: 'invite-a', p_accept: true })
+  view.close()
+  const counts = []
+  const meetups = await fixture('components/upcatch/discovery-plans.tsx', imports)
+  const onCount = count => counts.push(count)
+  meetups.render('DiscoveryPlans', { onCount })
+  await new Promise(setImmediate)
+  tree = meetups.render('DiscoveryPlans', { onCount })
+  assert.ok(text(tree).includes("It's on!"))
+  nodes(tree).find(node => node.type === 'button' && text(node).includes('Message Sam')).props.onClick()
+  assert.deepEqual(opens, ['friend-a'])
+  assert.equal(counts.at(-1), 1)
+  meetups.close()
+})
 
 async function onboardingFixture(live, transport = {}) {
   const shared = { INTERESTS: ['Coffee', 'Books', 'Music', 'Design'] }
@@ -158,6 +230,9 @@ test('denied location stays on the permission step and allows retry without fals
   assert.ok(text(tree).includes('Location denied'))
   assert.equal(nodes(tree).find(node => node.type === 'PrimaryButton').props.disabled, false)
   await nodes(tree).find(node => node.type === 'PrimaryButton').props.onClick()
+  tree = view.render('OnboardingPermissions', { onLocation: () => continued++ })
+  assert.equal(continued, 0, 'location leads to a notification choice before the next onboarding step')
+  nodes(tree).find(node => node.type === 'OnboardingPushChoice').props.onContinue()
   assert.equal(continued, 1)
   view.close()
 })
@@ -220,18 +295,19 @@ test('onboarding exits the photo flow when refreshed bootstrap confirms completi
   const view = await fixture('components/upcatch/app-provider.tsx', {
     '@/lib/upcatch-data': sharedData,
     '@/lib/supabase/client': { createClient: () => ({ auth: { onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }) } }) },
-    '@/lib/push-client': {},
+    '@/lib/push-client': { restorePush: async () => true },
     '@/lib/browser-location': {},
     '@/lib/browser-permissions': { observeLocationPermission: () => () => {} },
     '@/lib/haptics': { haptic() {} },
   })
-  let initial = { memberId: 'member-a', name: 'Sam', completed: false, photo: null, venues: [], center: [0, 0] }
+  let initial = { memberId: 'member-a', name: 'Sam', completed: false, photo: null, venues: [], center: [0, 0], pushEnabled: false }
   assert.equal(view.render('UpCatchProvider', { initial }).props.value.state.onboarded, false)
-  initial = { ...initial, completed: true, photo: 'https://private.example/new-signed-photo' }
+  initial = { ...initial, completed: true, photo: 'https://private.example/new-signed-photo', pushEnabled: true }
   view.render('UpCatchProvider', { initial })
   const state = view.render('UpCatchProvider', { initial }).props.value.state
   assert.equal(state.onboarded, true)
   assert.equal(state.user.photo, initial.photo)
+  assert.equal(state.pushEnabled, true, 'onboarding push preference refreshes without another prompt')
   view.close()
 })
 
@@ -340,6 +416,105 @@ test('native legal links use hosted browser pages without replacing signed-in ap
   assert.deepEqual(opened, ['https://www.upcatch.uk/terms', 'https://www.upcatch.uk/privacy'])
 })
 
+test('onboarding asks for push explicitly, retries a denied permission and can continue without enabling', async t => {
+  const previousWindow = global.window
+  const choices = [], calls = []
+  global.window = { localStorage: { setItem: (...args) => choices.push(args) } }
+  t.after(() => { global.window = previousWindow })
+  let continued = 0, deny = true
+  const view = await fixture('components/account/onboarding-push-choice.tsx', {
+    '@/components/upcatch/primitives': { PrimaryButton: 'PrimaryButton' },
+    '@/lib/push-client': { SIGNUP_PUSH_CHOICE_KEY: 'choice', setPushEnabled: async enabled => { calls.push(enabled); if (deny) throw Error('Allow notifications in Settings.') } },
+  })
+  let tree = view.render('OnboardingPushChoice', { onContinue: () => continued++ })
+  assert.deepEqual(calls, [], 'opening the screen does not request system permission')
+  nodes(tree).find(node => node.type === 'PrimaryButton').props.onClick(); await new Promise(setImmediate)
+  tree = view.render('OnboardingPushChoice', { onContinue: () => continued++ })
+  assert.ok(text(tree).includes('Allow notifications in Settings.'))
+  assert.equal(continued, 0)
+  nodes(tree).find(node => node.type === 'button' && text(node) === 'Not now').props.onClick()
+  assert.equal(continued, 1)
+  assert.deepEqual(choices, [['choice', 'no']])
+  view.close()
+  deny = false
+  const enabled = await fixture('components/account/onboarding-push-choice.tsx', {
+    '@/components/upcatch/primitives': { PrimaryButton: 'PrimaryButton' },
+    '@/lib/push-client': { SIGNUP_PUSH_CHOICE_KEY: 'choice', setPushEnabled: async enabled => { calls.push(enabled) } },
+  })
+  enabled.render('OnboardingPushChoice', { onContinue: () => continued++ }).props.children.find(node => node?.type === 'PrimaryButton').props.onClick()
+  await new Promise(setImmediate)
+  assert.equal(continued, 2)
+  assert.deepEqual(choices.at(-1), ['choice', 'yes'])
+  enabled.close()
+})
+
+test('deletion popup requires a reason, preserves failure and acknowledges only a queued email', async t => {
+  const previousFetch = global.fetch
+  const calls = []
+  let result = { ok: true, emailQueued: false, requestId: 'request-1' }
+  global.fetch = async (url, init) => { calls.push([url, JSON.parse(init.body)]); return Response.json(result) }
+  t.after(() => { global.fetch = previousFetch })
+  const view = await fixture('components/upcatch/delete-account-request.tsx')
+  let tree = view.render('DeleteAccountRequest')
+  nodes(tree).find(node => node.type === 'button').props.onClick()
+  tree = view.render('DeleteAccountRequest')
+  assert.ok(text(tree).includes('does not delete your account immediately'))
+  await nodes(tree).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} })
+  assert.equal(calls.length, 0)
+  nodes(tree).find(node => node.type === 'textarea').props.onChange({ target: { value: '  Taking a break  ' } })
+  tree = view.render('DeleteAccountRequest')
+  await nodes(tree).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} })
+  tree = view.render('DeleteAccountRequest')
+  assert.ok(text(tree).includes('We could not confirm your request was received'))
+  assert.equal(nodes(tree).find(node => node.type === 'textarea').props.value, '  Taking a break  ')
+  result = { ...result, emailQueued: true }
+  await nodes(tree).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} })
+  tree = view.render('DeleteAccountRequest')
+  assert.ok(text(tree).includes('Your account has not been deleted.'))
+  assert.equal(nodes(tree).some(node => node.type === 'textarea'), false)
+  assert.deepEqual(calls, [1, 2].map(() => ['/api/account-deletion-request', { reason: 'Taking a break' }]))
+  nodes(tree).find(node => node.type === 'PrimaryButton' && text(node) === 'Done').props.onClick()
+  assert.equal(nodes(view.render('DeleteAccountRequest')).some(node => node.type === 'dialog'), false)
+  view.close()
+})
+
+test('venue suggestion prefills only the matching chat and waits for the member to send it', async () => {
+  const sent = [], cleared = []
+  const state = { live: {}, messageTarget: 'live', liveMatch: { id: 'pair-a', status: 'confirmed', ends_at: '2099-01-01T12:00:00Z' }, meetup: { person }, scheduledPlans: [], scheduledMessageMap: {}, friends: [], history: [], messages: [], venueSuggestion: { text: 'How about the cafe?', target: 'live', contextId: 'pair-a' } }
+  const view = await fixture('components/upcatch/messages-screen.tsx', {
+    './app-provider': { useUpCatch: () => ({ state, actions: { clearVenueSuggestion: () => { cleared.push(true); state.venueSuggestion = null }, sendMessage: text => sent.push(text) } }) },
+    '@/lib/supabase/client': { createClient: () => { throw Error('Unexpected friend RPC') } },
+    './message-timestamp': { MessageTimestamp: 'MessageTimestamp' },
+  })
+  view.render('MessagesScreen')
+  const tree = view.render('MessagesScreen')
+  const suggestions = nodes(tree).find(node => node.type === 'VenueSuggestions')
+  assert.equal(suggestions.props.collapsible, true)
+  assert.equal(suggestions.props.meetupId, 'pair-a')
+  assert.equal(nodes(tree).find(node => node.type === 'input').props.value, 'How about the cafe?')
+  assert.deepEqual(cleared, [true])
+  assert.deepEqual(sent, [])
+  nodes(tree).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} })
+  assert.deepEqual(sent, ['How about the cafe?'])
+  view.close()
+})
+
+test('native venue links open HTTPS externally and reject credentials or unsafe protocols', async t => {
+  const calls = [], errors = []
+  const exports = {}
+  const code = ts.transpileModule(await readFile('lib/native/external-links.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText
+  new Function('require', 'exports', code)(name => name === '@capacitor/core'
+    ? { Capacitor: { isNativePlatform: () => true } }
+    : { Browser: { open: async args => calls.push(args.url) } }, exports)
+  const event = { button: 0, preventDefault() {} }
+  exports.openNativeExternalLink(event, 'https://www.google.com/maps/dir/?api=1', () => errors.push(true))
+  exports.openNativeExternalLink(event, 'javascript:alert(1)', () => errors.push(true))
+  exports.openNativeExternalLink(event, 'https://user:secret@example.com/', () => errors.push(true))
+  await new Promise(setImmediate)
+  assert.deepEqual(calls, ['https://www.google.com/maps/dir/?api=1'])
+  assert.equal(errors.length, 2)
+})
+
 test('compact native photo waits for cropping, preserves a failed upload and retries without reopening selection', async t => {
   const previousWindow = global.window
   const events = [], uploads = []
@@ -373,25 +548,29 @@ test('compact native photo waits for cropping, preserves a failed upload and ret
   view.close()
 })
 
-test('native invite opens system sharing and falls back to copying the public invite link', async t => {
+test('native invite shares the prepared personal URL and shows retry feedback without an untracked fallback', async t => {
   const calls = [], notices = []
   const previousClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => calls.push(text) } })
   t.after(() => { if (previousClipboard) Object.defineProperty(navigator, 'clipboard', previousClipboard); else delete navigator.clipboard })
   let fail = false
   const view = await fixture('components/upcatch/invite-friends-button.tsx', {
+    '@/lib/supabase/client': { createClient: () => ({}) },
+    '@/lib/create-friend-invite': { prepareFriendInvite: async () => ({ url: 'https://www.upcatch.uk/invite/11111111-1111-4111-8111-111111111111', expiresAt: Date.now() + 60000, memberId: 'a' }) },
     '@capacitor/core': { Capacitor: { isNativePlatform: () => true } },
     '@capacitor/share': { Share: { share: async options => { if (fail) throw Error('Sharing unavailable'); calls.push(options) } } },
-    './app-provider': { useUpCatch: () => ({ actions: { showToast: text => notices.push(text) } }) },
+    './app-provider': { useUpCatch: () => ({ state: { live: { memberId: 'a' } }, actions: { showToast: text => notices.push(text) } }) },
   })
-  view.render('InviteFriendsButton').props.onClick()
+  view.render('InviteFriendsButton')
   await new Promise(setImmediate)
-  assert.equal(calls[0].url, 'https://www.upcatch.uk')
+  nodes(view.render('InviteFriendsButton')).find(node => node.type === 'PrimaryButton').props.onClick()
+  await new Promise(setImmediate)
+  assert.equal(calls[0].url, 'https://www.upcatch.uk/invite/11111111-1111-4111-8111-111111111111')
   fail = true
-  view.render('InviteFriendsButton').props.onClick()
+  nodes(view.render('InviteFriendsButton')).find(node => node.type === 'PrimaryButton').props.onClick()
   await new Promise(setImmediate)
-  assert.ok(calls[1].endsWith('https://www.upcatch.uk'))
-  assert.ok(notices[0].includes('copied'))
+  assert.equal(calls.length, 1)
+  assert.ok(text(view.render('InviteFriendsButton')).includes('Could not share'))
   view.close()
 })
 

@@ -108,6 +108,11 @@ export class MobileApi {
     })
   }
   dispatchNotifications() { return this.json<{ ok: true }>('notifications', { method: 'POST' }) }
+  requestAccountDeletion(reason: string) {
+    return this.json<{ ok: true; emailQueued: true; requestId: string }>('account-deletion-request', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }),
+    })
+  }
   uploadPhoto(file: File, onboardingVersion?: 2) {
     const body = new FormData()
     body.set('photo', file)

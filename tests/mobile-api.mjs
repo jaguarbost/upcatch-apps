@@ -12,6 +12,21 @@ new Function('require', 'exports', js)(name => { throw Error(`Unexpected import:
 
 function session(id, token) { return { user: { id }, access_token: token } }
 
+test('deletion requests send the reason with native bearer auth without account deletion', async () => {
+  const auth = { getSession: async () => ({ data: { session: session('member-a', 'token-a') }, error: null }) }
+  const calls = []
+  const client = new api.MobileApi('https://api.example', auth, async (url, init) => {
+    calls.push(url)
+    assert.equal(url, 'https://api.example/api/mobile/account-deletion-request')
+    assert.equal(init.method, 'POST')
+    assert.equal(init.headers.get('Authorization'), 'Bearer token-a')
+    assert.deepEqual(JSON.parse(init.body), { reason: 'Taking a break' })
+    return Response.json({ ok: true, emailQueued: true, requestId: 'request-1' })
+  })
+  assert.equal((await client.requestAccountDeletion('Taking a break')).requestId, 'request-1')
+  assert.equal(calls.length, 1)
+})
+
 test('stalled mobile requests abort at a deadline and can be retried', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const auth = { getSession: async () => ({ data: { session: session('member-a', 'token-a') }, error: null }) }

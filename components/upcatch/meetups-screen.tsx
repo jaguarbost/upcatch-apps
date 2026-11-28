@@ -8,6 +8,7 @@ import { useUpCatch, useVenueLookup } from './app-provider'
 import { PersonAvatar, PrimaryButton } from './primitives'
 import { ScheduledWall } from './scheduled-wall'
 import { CancellationWarning } from './cancellation-warning'
+import { DiscoveryPlans } from './discovery-plans'
 
 const TABS = ['active', 'past'] as const
 type MeetupTab = (typeof TABS)[number]
@@ -17,10 +18,11 @@ export function MeetupsScreen() {
   const lookupVenue=useVenueLookup()
   const [view, setView] = useState<MeetupTab>('active')
   const [confirmScheduledCancel, setConfirmScheduledCancel] = useState<string | null>(null)
+  const [eventCount, setEventCount] = useState(0)
 
   const inJourney = state.phase === 'live' || state.phase === 'arrived'
   const isHosting = state.phase === 'hosting'
-  const activeCount = state.scheduledPlans.length + (inJourney || isHosting || state.phase==='free' ? 1 : 0)
+  const activeCount = eventCount + state.scheduledPlans.length + (inJourney || isHosting || state.phase==='free' ? 1 : 0)
 
   return (
     <main className="absolute inset-0 z-20 flex flex-col bg-background animate-in fade-in duration-200">
@@ -47,6 +49,7 @@ export function MeetupsScreen() {
       </header>
 
       <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 pb-28 [&>*]:shrink-0 lg:mx-auto lg:w-full lg:max-w-xl">
+        {view === 'active' && <DiscoveryPlans onCount={setEventCount} />}
         {view === 'active' && state.scheduledPlans.map(plan => <div key={plan.post_id} className="rounded-3xl bg-primary p-5 text-primary-foreground">
           <span className="rounded-full bg-live px-3 py-1 text-xs font-extrabold text-live-foreground">SCHEDULED</span>
           <h2 className="mt-3 font-display text-xl font-extrabold">{intentById(plan.intent).label} with {plan.partner_name}</h2>

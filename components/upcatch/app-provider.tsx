@@ -112,6 +112,7 @@ export interface Friend {
 }
 
 export interface FriendsSheetState {
+  focusRequests?: boolean
   mode: 'show' | 'scan'
   target: Person
 }
@@ -148,6 +149,7 @@ function useUpCatchState(initial?: LiveBootstrap) {
   const [messageTarget, setMessageTarget] = useState<'live' | 'scheduled' | null>(null)
   const [selectedScheduledPostId, setSelectedScheduledPostId] = useState<string | null>(null)
   const [friendChatId, setFriendChatId] = useState<string | null>(null)
+  const [venueSuggestion,setVenueSuggestion] = useState<{text:string;target:'live'|'scheduled';contextId:string}|null>(null)
   useEffect(()=>{
     if(window.location.pathname!=='/app')return
     const params=new URLSearchParams(window.location.search)
@@ -283,7 +285,9 @@ function useUpCatchState(initial?: LiveBootstrap) {
         if(t==='messages'){setMessageTarget(null);setSelectedScheduledPostId(null);setFriendChatId(null)}
         setTab(t)
       },
-      openMessages(target:'live'|'scheduled',postId?:string){setMessageTarget(target);setSelectedScheduledPostId(postId??null);setFriendChatId(null);setTab('messages')},
+      openMessages(target:'live'|'scheduled',postId?:string){setVenueSuggestion(null);setMessageTarget(target);setSelectedScheduledPostId(postId??null);setFriendChatId(null);setTab('messages')},
+      prepareVenueSuggestion(text:string,target:'live'|'scheduled',contextId:string){setVenueSuggestion({text,target,contextId});setMessageTarget(target);setSelectedScheduledPostId(target==='scheduled'?contextId:null);setFriendChatId(null);setTab('messages')},
+      clearVenueSuggestion(){setVenueSuggestion(null)},
       openFriendChat(friendId:string){setMessageTarget(null);setSelectedScheduledPostId(null);setFriendChatId(friendId);setTab('messages')},
       closeMessages(){setMessageTarget(null);setSelectedScheduledPostId(null);setFriendChatId(null)},
       setFree(on: boolean) {
@@ -400,6 +404,7 @@ function useUpCatchState(initial?: LiveBootstrap) {
         haptic('select')
         setBrandOpen((o) => !o)
       },
+      openFriendRequests() { setFriendsSheet({ mode: 'show', target: personById('maya'), focusRequests: true }) },
       openFriends(mode: 'show' | 'scan', target?: Person) {
         haptic('select')
         setFriendsSheet({ mode, target: target ?? personById('maya') })
@@ -460,6 +465,9 @@ function useUpCatchState(initial?: LiveBootstrap) {
   const [trustedEmail,setTrustedEmail]=useState<string|null>(null)
   const [locationStatus,setLocationStatus]=useState<'unknown'|'granted'|'denied'|'loading'|'unavailable'>('unknown')
   const [pushEnabled,setPushEnabledState]=useState(initial?.pushEnabled??false)
+  useEffect(()=>{
+    if(initial)setPushEnabledState(initial.pushEnabled??false)
+  },[initial?.pushEnabled])
   const [pushBusy,setPushBusy]=useState(false)
   const pushPending=useRef(false)
   const [locationPrompt,setLocationPrompt]=useState(false)
@@ -745,6 +753,7 @@ function useUpCatchState(initial?: LiveBootstrap) {
     addFriend(person:Person){showToast('Scan their QR code to send a friend request.')},
     refreshFriends:refreshLive,
     removeFriend(id:string){void createClient().rpc('remove_friend',{p_user:id}).then(({error})=>{if(error)showToast('Unable to remove friend.');else void refreshLive()})},
+    openFriendRequests(){haptic('select');setFriendsSheet({mode:'show',target:makePerson(user.name,'my-code'),focusRequests:true})},
     openFriends(mode:'show'|'scan',target?:Person){haptic('select');setFriendsSheet({mode,target:target??makePerson(user.name,'my-code')})},
     resetDemo(){void detachPush().catch(()=>undefined).then(()=>createClient().auth.signOut()).then(()=>window.location.assign('/auth/login'))},
   }:actions
@@ -769,7 +778,7 @@ function useUpCatchState(initial?: LiveBootstrap) {
       scheduledPlan,
       scheduledPlans,
       scheduledPlanFlash,
-      scheduledMessages,scheduledMessageMap,messageTarget,selectedScheduledPostId,friendChatId,
+      scheduledMessages,scheduledMessageMap,messageTarget,selectedScheduledPostId,friendChatId,venueSuggestion,
       draft,
       hosting,
       incoming,

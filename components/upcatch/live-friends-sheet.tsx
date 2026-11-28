@@ -29,6 +29,8 @@ export function LiveFriendsSheet() {
   const [now, setNow] = useState(Date.now())
   const inFlight = useRef(false)
   const mounted = useRef(true)
+  const requestList = useRef<HTMLDivElement>(null)
+  const focusedRequests = useRef(false)
   const actionsRef = useRef(actions)
   actionsRef.current = actions
 
@@ -104,6 +106,13 @@ export function LiveFriendsSheet() {
   }
   const code = data?.code && Date.parse(data.code.expires_at) > now ? data.code.token : null
   const alreadyFriend = !!target && !!data?.friends.some(friend => friend.id === target.id)
+  useEffect(() => {
+    if (state.friendsSheet?.focusRequests && !focusedRequests.current && data?.requests.some(request => request.incoming)) {
+      focusedRequests.current = true
+      requestList.current?.scrollIntoView({ block: 'start' })
+      requestList.current?.focus()
+    }
+  }, [state.friendsSheet?.focusRequests, data])
 
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="friends-sheet-title" className="absolute inset-0 z-[65] flex flex-col bg-background animate-in fade-in slide-in-from-bottom-6 duration-300">
@@ -128,13 +137,13 @@ export function LiveFriendsSheet() {
               </div>
               <p className="flex items-center gap-1.5 text-sm font-semibold opacity-90"><Sparkles className="size-4" aria-hidden="true" /> Refreshes every 60s · no meetup required</p>
             </div>
-            {data?.requests.filter(request => request.incoming).map(request => (
+            <div ref={requestList} tabIndex={-1} aria-label="Incoming friend requests" className="flex w-full flex-col gap-3 outline-none">{data?.requests.filter(request => request.incoming).map(request => (
               <div key={request.id} className="flex w-full items-center gap-3 rounded-3xl bg-live p-3 text-live-foreground animate-in fade-in slide-in-from-bottom-4">
                 <PersonAvatar photo={photo(request.person_id)} initials={request.name.slice(0, 2).toUpperCase()} size={48} />
-                <p className="min-w-0 flex-1 font-display font-bold">{`${request.name} scanned your code`}</p>
-                <button type="button" disabled={pending} onClick={() => void confirm(request.id, { id: request.person_id, name: request.name, photo_path: request.photo_path })} className="press min-h-11 rounded-xl bg-foreground px-4 font-display font-bold text-background">Confirm</button>
+                <p className="min-w-0 flex-1 font-display font-bold">{`${request.name} wants to be friends`}</p>
+                <button type="button" disabled={pending} onClick={() => void confirm(request.id, { id: request.person_id, name: request.name, photo_path: request.photo_path })} className="press min-h-11 rounded-xl bg-foreground px-4 font-display font-bold text-background">Accept</button>
               </div>
-            ))}
+            ))}</div>
             {!data?.requests.some(request => request.incoming) && <p className="flex items-center gap-2 text-sm font-semibold text-muted-foreground" aria-live="polite"><span className="relative flex size-2.5"><span className="absolute inset-0 animate-ping rounded-full bg-live" /><span className="relative size-2.5 rounded-full bg-live" /></span>Hold your phone up so they can scan it</p>}
             <FriendPerks />
             {!!data?.friends.length && <section className="w-full rounded-3xl bg-card p-4" aria-label="Your friends"><h3 className="mb-3 font-display text-lg font-extrabold">Your friends</h3><ul className="flex flex-col gap-2">{data.friends.map(friend => <li key={friend.id} className="flex items-center gap-3 rounded-2xl bg-muted p-2"><PersonAvatar photo={photo(friend.id)} initials={friend.name.slice(0, 2).toUpperCase()} size={40} /><span className="min-w-0 flex-1 truncate font-semibold">{friend.name}</span><button type="button" onClick={() => setRemoveTarget(friend)} className="press min-h-11 rounded-xl px-3 text-sm font-bold text-destructive">Remove</button></li>)}</ul></section>}

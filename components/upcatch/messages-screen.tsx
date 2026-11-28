@@ -6,6 +6,9 @@ import { createClient } from '@/lib/supabase/client'
 import { useUpCatch, type Message } from './app-provider'
 import { PersonAvatar } from './primitives'
 import { MessageTimestamp } from './message-timestamp'
+import { VenueSuggestions } from './venue-suggestions'
+import { venueSuggestionMessage } from '@/lib/venue-suggestions'
+import { DiscoveryPlans } from './discovery-plans'
 
 export function MessagesScreen() {
   const { state, actions } = useUpCatch()
@@ -14,6 +17,8 @@ export function MessagesScreen() {
   const [friendError, setFriendError] = useState('')
   const listRef = useRef<HTMLDivElement>(null)
   const messageInput = useRef<HTMLInputElement>(null)
+  const activeFriend = useRef(state.friendChatId)
+  activeFriend.current = state.friendChatId
   const selectedPlan = state.scheduledPlans.find(plan => plan.post_id === state.selectedScheduledPostId) ?? state.scheduledPlan
   const friend = state.friends.find(item => item.person.id === state.friendChatId)
   const target = state.messageTarget === 'live' && state.meetup ? 'live'
@@ -24,11 +29,13 @@ export function MessagesScreen() {
   const refreshFriendMessages=useCallback(async()=>{
     if(!state.friendChatId)return
     const {data,error}=await createClient().rpc('list_friend_messages',{p_friend:state.friendChatId})
+    if (activeFriend.current !== state.friendChatId) return
     if(error){setFriendError(error.code==='P0001'?error.message:'Could not load this chat. Please try again.');return}
-    setFriendMessages(((data??[]) as Array<{id:number;body:string;sender_is_me:boolean;created_at?:string}>).map(message=>({id:message.id,from:message.sender_is_me?'me':'them',text:message.body,created_at:message.created_at})))
+    setFriendMessages(((data??[]) as Array<{id:number;body:string;sender_is_me:boolean;created_at:string}>).map(message=>({id:message.id,from:message.sender_is_me?'me':'them',text:message.body,created_at:message.created_at})))
     setFriendError('')
   },[state.friendChatId])
   useEffect(()=>{
+    setFriendMessages([]);setFriendError('')
     if(!state.friendChatId)return
     void refreshFriendMessages()
     const timer=window.setInterval(()=>{void refreshFriendMessages()},5000)
@@ -36,7 +43,15 @@ export function MessagesScreen() {
   },[state.friendChatId,refreshFriendMessages])
   const lastId = messages.at(-1)?.id
   useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight }) }, [target, lastId])
-  useEffect(() => { setDraft('') }, [target])
+  useEffect(() => { setDraft('') }, [target, state.friendChatId, selectedPlan?.post_id])
+  const venueContextId=target==='live'?state.liveMatch?.id:target==='scheduled'?selectedPlan?.post_id:undefined
+  const pendingVenue=state.venueSuggestion
+  const clearVenueSuggestion=actions.clearVenueSuggestion
+  useEffect(()=>{
+    if(pendingVenue&&pendingVenue.target===target&&pendingVenue.contextId===venueContextId){
+      setDraft(pendingVenue.text);messageInput.current?.focus();clearVenueSuggestion()
+    }
+  },[pendingVenue,target,venueContextId,clearVenueSuggestion])
   const hasAny = Boolean(state.meetup || state.scheduledPlans.length || state.friends.length || state.history.length)
 
   function send() {
@@ -60,6 +75,7 @@ export function MessagesScreen() {
 
     {target ? <div className="flex min-h-0 flex-1 flex-col pb-24 lg:mx-auto lg:w-full lg:max-w-xl">
       <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-4" aria-label={`Messages with ${partner}`} aria-live="polite">
+        {target === 'friend' && state.friendChatId && <DiscoveryPlans key={state.friendChatId} friendId={state.friendChatId} />}
         {friendError && <p role="status" className="rounded-2xl bg-primary/10 p-3 text-sm text-primary">{friendError}</p>}
         {messages.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">{target==='friend'?'Say hello to your friend.':'Say hello and agree on a public meeting place.'}</p>}
         {messages.map(message => <div key={message.id} className={`max-w-[85%] rounded-2xl px-4 py-2 text-sm ${message.from === 'me' ? 'self-end bg-primary text-primary-foreground' : 'self-start bg-card'}`}>
@@ -76,6 +92,7 @@ export function MessagesScreen() {
           {['On my way', '2 mins away', 'I’m inside', 'Running late'].map(reply => <button key={reply} type="button" onClick={() => actions.sendMessage(reply)} className="press min-h-10 shrink-0 rounded-full bg-card px-3 text-sm font-semibold">{reply}</button>)}
         </div>
       </div>}
+      {state.live && ((target==='live'&&state.liveMatch?.status==='confirmed')||target==='scheduled') && venueContextId && <div className="shrink-0 px-4 py-2"><VenueSuggestions collapsible meetupId={target==='live'?venueContextId:undefined} postId={target==='scheduled'?venueContextId:undefined} endsAt={target==='live'?state.liveMatch!.ends_at:selectedPlan!.ends_at} onSuggest={venue=>{setDraft(venueSuggestionMessage(venue));messageInput.current?.focus()}} /></div>}
       <form onSubmit={event => { event.preventDefault(); send() }} className="flex gap-2 border-t border-border bg-card px-4 py-3">
         <input ref={messageInput} value={draft} onChange={event => setDraft(event.target.value)} maxLength={80} aria-label={`Message ${partner}`} placeholder="Write a message…" className="h-12 min-w-0 flex-1 rounded-2xl bg-muted px-4 outline-none focus:ring-2 focus:ring-primary" />
         <button type="submit" disabled={!draft.trim()} aria-label="Send message" className="press grid size-12 place-items-center rounded-2xl bg-primary text-primary-foreground disabled:opacity-50"><Send className="size-5" aria-hidden="true" /></button>

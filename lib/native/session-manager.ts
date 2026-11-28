@@ -18,6 +18,7 @@ export class NativeSessionManager {
     private readonly identityStore: IdentityStore,
     private readonly detachPush: () => Promise<void>,
     private readonly clearAccountState: () => void | Promise<void>,
+    private readonly clearInvites: () => Promise<void> = async () => {},
   ) {}
 
   current() { return this.member }
@@ -46,6 +47,7 @@ export class NativeSessionManager {
     }
 
     if ((previousId && previousId !== verified.memberId) || (this.member && this.member.memberId !== verified.memberId)) {
+      await this.clearInvites()
       await this.detachPush()
       await this.clearAccountState()
     }
@@ -64,6 +66,7 @@ export class NativeSessionManager {
   }
 
   async signOut() {
+    await this.clearInvites()
     // Account switching must never bind the next account to the old alias.
     await this.detachPush()
     const { error } = await this.auth.signOut({ scope: 'local' })

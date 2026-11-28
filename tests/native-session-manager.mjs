@@ -17,7 +17,7 @@ new Function('require', 'exports', js)(name => {
   throw Error(`Unexpected import: ${name}`)
 }, exports)
 
-function fixture({ storedId = null, sessionId = 'member-a', verifiedId = sessionId, apiError = null } = {}) {
+function fixture({ storedId = null, sessionId = 'member-a', verifiedId = sessionId, apiError = null, trackInvites = false } = {}) {
   const calls = []
   let stored = storedId
   let authSession = sessionId ? { user: { id: sessionId } } : null
@@ -46,7 +46,8 @@ function fixture({ storedId = null, sessionId = 'member-a', verifiedId = session
   }
   const manager = new exports.NativeSessionManager(auth, api, storage,
     async () => { calls.push(['detachPush']) },
-    async () => { calls.push(['clearState']) })
+    async () => { calls.push(['clearState']) },
+    async () => { if (trackInvites) calls.push(['clearInvites']) })
   return { manager, calls, stored: () => stored, setVerified: id => { verifiedId = id } }
 }
 
@@ -54,6 +55,15 @@ test('restoration verifies the backend identity and retains a matching push bind
   const { manager, calls } = fixture({ storedId: 'member-a' })
   assert.equal((await manager.restore()).memberId, 'member-a')
   assert.deepEqual(calls, [['verify'], ['store', 'member-a']])
+})
+
+test('signout and verified account switches clear pending invites before accepting another identity', async () => {
+  const signedOut = fixture({ storedId: 'member-a', trackInvites: true })
+  await signedOut.manager.signOut()
+  assert.deepEqual(signedOut.calls.slice(0, 2), [['clearInvites'], ['detachPush']])
+  const switched = fixture({ storedId: 'member-a', sessionId: 'member-b', trackInvites: true })
+  await switched.manager.restore()
+  assert.deepEqual(switched.calls.slice(0, 3), [['verify'], ['clearInvites'], ['detachPush']])
 })
 
 test('cold account change clears the former push identity and private state before accepting the new account', async () => {

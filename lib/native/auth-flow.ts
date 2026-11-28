@@ -23,6 +23,7 @@ export class NativeAuthFlow {
     private readonly auth: SupabaseClient['auth'],
     private readonly session: NativeSessionManager,
     private readonly store: SecureStore,
+    private readonly pendingInvite: () => Promise<string | null> = async () => null,
   ) {}
 
   listen(onReturn: (result: NativeAuthReturn) => void | Promise<void>, onError: (error: unknown) => void) {
@@ -32,10 +33,11 @@ export class NativeAuthFlow {
   async signUp(email: string, password: string, acceptedTerms: boolean) {
     if (!acceptedTerms) throw new Error('Please accept the Terms of use to create an account.')
     if (this.session.current()) await this.session.signOut()
+    const invite = await this.pendingInvite()
     const { data, error } = await this.auth.signUp({
       email, password,
       options: { emailRedirectTo: NATIVE_AUTH_CALLBACK,
-        data: { terms_version: TERMS_VERSION, terms_accepted_at: new Date().toISOString() } },
+        data: { terms_version: TERMS_VERSION, terms_accepted_at: new Date().toISOString(), ...(invite ? { upcatch_invite_token: invite } : {}) } },
     })
     if (error) throw error
     if (data.session) await this.auth.signOut({ scope: 'local' })

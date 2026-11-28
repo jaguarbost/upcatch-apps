@@ -28,6 +28,7 @@ import { InstallAppCard, NotificationHelp } from '@/components/account/install-a
 import { LearnMoreButton } from './how-it-works'
 import { InviteFriendsButton } from './invite-friends-button'
 import { ProfileName } from './profile-name'
+import { DeleteAccountRequest } from './delete-account-request'
 import { useState } from 'react'
 import { useUpCatch, type FriendStatus } from './app-provider'
 import { useAppearance } from './appearance-provider'
@@ -248,6 +249,7 @@ export function ProfileScreen() {
       </section>
 
       <div className="mx-4 mt-4">
+        {state.live && <DeleteAccountRequest />}
         <button
           type="button"
           onClick={actions.resetDemo}

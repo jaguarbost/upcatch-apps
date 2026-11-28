@@ -12,7 +12,7 @@ const WINDOW_SECONDS = 20
 export function IncomingCard({ offer }: { offer: Offer }) {
   const { state, actions } = useUpCatch()
   const lookupVenue=useVenueLookup()
-  const windowSeconds=state.live ? 30 : WINDOW_SECONDS
+  const windowSeconds=state.live ? 60 : WINDOW_SECONDS
   const deadline=state.liveMatch?.proposal_expires_at
   const matchId=state.liveMatch?.id
   const live=Boolean(state.live)
@@ -31,7 +31,7 @@ export function IncomingCard({ offer }: { offer: Offer }) {
     const started = Date.now()
     expired.current=false
     const tick=()=>{
-      const remaining=deadline ? Date.parse(deadline)-Date.now() : WINDOW_SECONDS*1000-(Date.now()-started)
+      const remaining=deadline ? Date.parse(deadline)-Date.now() : windowSeconds*1000-(Date.now()-started)
       setLeft(Math.max(0,remaining))
       if(remaining<=0&&!expired.current){
         expired.current=true
@@ -43,7 +43,7 @@ export function IncomingCard({ offer }: { offer: Offer }) {
     tick()
     const timer=window.setInterval(tick,100)
     return()=>window.clearInterval(timer)
-  },[deadline,matchId,live])
+  },[deadline,matchId,live,windowSeconds])
 
   const fraction=Math.min(1,Math.max(0,left/(windowSeconds*1000)))
   const Icon = intent.icon

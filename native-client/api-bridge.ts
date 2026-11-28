@@ -10,6 +10,12 @@ export function installNativeApiBridge(api: MobileApi) {
       const method = init?.method?.toUpperCase() || 'GET'
       let data: unknown
       if (input === '/api/notifications' && method === 'POST') data = await api.dispatchNotifications()
+      else if (input === '/api/account-deletion-request' && method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { reason?: unknown }
+        if (typeof body.reason !== 'string' || !body.reason.trim() || body.reason.trim().length > 1000)
+          return Response.json({ error: 'Enter a reason in up to 1,000 characters.' }, { status: 400 })
+        data = await api.requestAccountDeletion(body.reason.trim())
+      }
       else if (input === '/api/push' && method === 'GET') data = await api.push()
       else if (input === '/api/push' && method === 'POST') {
         const body = JSON.parse(String(init?.body ?? '{}')) as { enabled?: unknown }

@@ -7,6 +7,7 @@ import { AlertsButton, MessagesButton } from './alerts-button'
 import { LocationPermission } from './location-permission'
 import { InstallAppProvider } from '@/components/account/install-app'
 import { HowItWorksProvider } from './how-it-works'
+import { NativeFriendInviteClaim } from './native-friend-invite-claim'
 
 import dynamic from 'next/dynamic'
 import type { LiveBootstrap } from '@/lib/live-model'
@@ -43,6 +44,7 @@ export function UpCatchApp({ initial }: { initial?: LiveBootstrap }) {
       <div className="flex min-h-dvh justify-center bg-secondary p-0 lg:p-4 has-[.uc-landing]:bg-background has-[.uc-landing]:p-0">
         <div className={`${styles.app} relative h-dvh w-full overflow-hidden bg-background shadow-none lg:h-[calc(100dvh-2rem)] lg:max-w-[1440px] lg:rounded-[2rem] lg:shadow-2xl has-[.uc-landing]:h-dvh has-[.uc-landing]:max-w-none has-[.uc-landing]:rounded-none has-[.uc-landing]:shadow-none`}>
           <Shell />
+          <NativeFriendInviteClaim />
           <AppToast />
         </div>
       </div>
@@ -117,7 +119,7 @@ function Shell() {
       {state.createStep === 0 && state.phase !== 'rating' && <BottomNav />}
       {state.phase === 'rating' && <RatingScreen />}
       {state.tab==='map' && inJourney && state.createStep===0 && <div className="absolute left-4 top-[max(env(safe-area-inset-top),1rem)] z-35 hidden lg:block"><BrandBadge /></div>}
-      {state.createStep===0 && state.phase!=='rating' && state.tab!=='notifications' && <><MessagesButton /><AlertsButton /></>}
+      {state.createStep===0 && state.phase!=='rating' && state.tab!=='notifications' && <>{!(showMapUi&&inJourney)&&<MessagesButton />}<AlertsButton /></>}
       <MatchOverlay />
       <ScheduledPairOverlay />
       {state.live && state.locationPrompt && <LocationPermission />}
