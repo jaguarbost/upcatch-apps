@@ -26,6 +26,16 @@ Do not apply or deploy anything from this native workspace.
 
 Prepared native version **2.0.8**, Android versionCode/iOS build **14**. Local typecheck, Next production compilation, Vite production bundle, 106 native tests and 13 push tests passed. Android/iOS configuration XML parsed successfully. These tests use mocked invite RPCs and account transitions; they do not prove hosted RLS, emails, live pushes or an installed invite flow. No database migration was run.
 
+The final app code and assets are pushed to `jaguarbost/upcatch-apps` main at `39bdf71` (including the newer-link/older-metadata cleanup regression). No web repository was pushed. Final sync, native metadata and native release checks passed.
+
+Signed Android release built with `scripts/build-android-aab.ps1 -Offline -RequireExistingKey`, using the existing upload key:
+
+- Exact path: `C:\Users\dipti\upcatch-capacitor\android\app\build\outputs\bundle\release\app-release.aab`
+- Size: **21,283,194 bytes**
+- SHA-256: `48EEB1859012BCEE5F199971F158CBBD3DA170305DDFE75B013AFCB00BE1E8DF`
+- `jarsigner` verified the signature. Bundletool 1.18.3 validated the AAB and confirmed code **14** / version **2.0.8**. Archive inspection confirmed the final client index matches the synced native output and the Preferences plugin is included. The earlier pre-correction AAB was replaced.
+- An SDK XML version warning was emitted; the build completed successfully. No APK, iOS IPA, store upload or store publication was performed for this release.
+
 Enable Associated Domains on the Apple App ID and refresh the Codemagic provisioning profile to cover that entitlement before making a new iOS archive. The entitlement alone cannot verify a link: both platform association files and a signed installed build are required.
 
 No associated-domain deployment, live invite redemption, email confirmation, physical-device push, Swift archive or store upload is claimed verified by local tests. Use dedicated test accounts after approved hosted migrations. Exercise install/absent-app fallback, cold and warm links, signup/confirmation on another device, all onboarding stages, explicit friendship Accept, self/blocked/expired/consumed/already-friend links, offline retry, account switching and event invitation/acceptance push-to-chat navigation. Confirm accepted event plans show “It's on!” in My meetups for both participants.
