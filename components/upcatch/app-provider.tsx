@@ -9,6 +9,7 @@ import { observeLocationPermission } from '@/lib/browser-permissions'
 import { haptic } from '@/lib/haptics'
 import {
   INCOMING_OFFERS,
+  INTERESTS,
   clockIn,
   personById,
   venueById as venueFallback,
@@ -18,7 +19,7 @@ import {
 } from '@/lib/upcatch-data'
 
 export type Phase = 'idle' | 'free' | 'hosting' | 'live' | 'arrived' | 'rating'
-export type Tab = 'map' | 'wall' | 'messages' | 'activity' | 'meetups' | 'profile' | 'nudges' | 'notifications'
+export type Tab = 'map' | 'discover' | 'wall' | 'messages' | 'activity' | 'meetups' | 'profile' | 'nudges' | 'notifications'
 
 export interface UserProfile {
   name: string
@@ -160,7 +161,7 @@ function useUpCatchState(initial?: LiveBootstrap) {
       setMessageTarget(chat==='live'?'live':chat==='scheduled'?'scheduled':null)
       setSelectedScheduledPostId(chat==='scheduled'?params.get('post'):null)
       setFriendChatId(chat==='friend'?params.get('peer'):null)
-    }else if(view==='meetups'||view==='wall'||view==='nudges'||view==='notifications')setTab(view)
+    }else if(view==='meetups'||view==='discover'||view==='wall'||view==='nudges'||view==='notifications')setTab(view)
   },[])
   const [draft, setDraft] = useState<Draft>(DEFAULT_DRAFT)
   const [hosting, setHosting] = useState<Draft | null>(null)
@@ -714,7 +715,8 @@ function useUpCatchState(initial?: LiveBootstrap) {
       if(!Number.isFinite(date.getTime())){showToast('Choose a date and time.');return}
       busy.current=true;setScheduledBusy(true)
       void (async()=>{try{
-        const {error}=await createClient().rpc('create_scheduled_post',{p_intent:draft.intent,p_starts_at:date.toISOString(),p_note:draft.note.trim(),p_duration:draft.durationMin,p_radius:draft.radiusKm,p_preferences:draft.prefs})
+        if (!await requestLocation(true,true)) return
+        const {error}=await createClient().rpc('create_scheduled_post',{p_intent:draft.intent,p_starts_at:date.toISOString(),p_note:draft.note.trim(),p_duration:draft.durationMin,p_radius:draft.radiusKm,p_preferences:draft.prefs.filter(item=>INTERESTS.includes(item))})
         if(error){showToast(error.code==='P0001'?error.message:'Could not create your invite. Please retry.');return}
         void fetch('/api/notifications',{method:'POST'}).catch(()=>undefined)
         setScheduledPostNotice('Your scheduled invite is live in Events.')

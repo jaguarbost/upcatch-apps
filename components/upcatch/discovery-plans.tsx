@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { CalendarDays, MessageCircle } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
-import { discoveryCover, type DiscoveryEvent } from '@/lib/discovery-plans'
+import { discoveryCover, type DiscoveryEvent } from '@/lib/discovery-events'
 import { useUpCatch } from './app-provider'
 
 type EventPlan = { id: string; event_id: string; friend_id: string; friend_name: string; status: 'pending' | 'accepted'; sender_is_me: boolean; event_data: DiscoveryEvent }

@@ -79,6 +79,109 @@ const person = { id: 'other-member', name: 'Sam', photo: '/api/member-photo?meet
 const venue = { walkMin: 2, name: 'Cafe', address: 'Public street' }
 const data = { intentById: () => ({ label: 'Coffee', icon: 'Coffee' }), clockIn: () => '12:00', sharedInterests: () => [] }
 
+test('Discover loads live plans, opens native tickets and browses another city without changing matching city', async t => {
+  const before = { window: global.window, document: global.document }
+  global.window = { location: { search: '' }, setInterval: () => 1, clearInterval() {}, addEventListener() {}, removeEventListener() {} }
+  global.document = { visibilityState: 'visible' }
+  t.after(() => Object.assign(global, before))
+  const calls = [], opened = []
+  const event = { id: 'event-a', title: 'Music night', description: 'Live music', category: 'Music', venue_name: 'Concert hall', starts_at: '2099-01-01T19:00:00Z', ends_at: '2099-01-01T22:00:00Z', ticket_url: 'https://example.com/tickets' }
+  const plan = { post_id: 'post-a', starts_at: '2099-01-02T19:00:00Z', is_mine: false, post_status: 'open', request_status: null }
+  const query = { select() { return this }, eq() { return this }, gte() { return this }, order() { return this }, limit: async () => ({ data: [event] }) }
+  const client = { from: () => query, rpc: async (name, args) => {
+    calls.push([name, args])
+    return { data: name === 'list_discovery_cities' ? [{ id: 'home', name: 'Manchester', timezone: 'Europe/London' }, { id: 'other', name: 'London', timezone: 'Europe/London' }] : name === 'list_scheduled_posts' ? [plan] : name === 'list_discovery_city_events' ? [{ ...event, title: 'London night' }] : [] }
+  } }
+  const live = { cityId: 'home', cityName: 'Manchester', timezone: 'Europe/London' }
+  const view = await fixture('components/upcatch/event-discovery-screen.tsx', {
+    '@/lib/supabase/client': { createClient: () => client },
+    '@/lib/discovery-events': { EVENT_CATEGORIES: ['All', 'Music'], manchesterDiscoveryEvents: () => [], discoveryCover: () => '/placeholder.svg', discoveryExternalUrl: value => value, scheduledDiscoveryEvent: member_plan => ({ ...event, id: 'plan-a', title: 'Member coffee', member_plan, starts_at: member_plan.starts_at }) },
+    './app-provider': { useUpCatch: () => ({ state: { live }, actions: { showToast() {} } }) },
+    './event-invite-sheet': { EventInviteSheet: 'EventInviteSheet' },
+    './alerts-button': { AlertsButton: 'AlertsButton', MessagesButton: 'MessagesButton' },
+    './event-discovery.module.css': { default: {} },
+    '@capacitor/core': { Capacitor: { isNativePlatform: () => true } },
+    '@capacitor/browser': { Browser: { open: async args => opened.push(args.url) } },
+    '@/lib/native/external-links': { openNativeExternalLink() {} },
+  })
+  view.render('EventDiscoveryScreen'); await new Promise(setImmediate)
+  let tree = view.render('EventDiscoveryScreen')
+  assert.ok(text(tree).includes('Music night'))
+  assert.ok(text(tree).includes('Member coffee'))
+  nodes(tree).find(node => node.type === 'button' && text(node).includes('Get tickets')).props.onClick()
+  assert.deepEqual(opened, ['https://example.com/tickets'])
+  nodes(tree).find(node => node.props?.['aria-label'] === 'Filter events').props.onClick()
+  tree = view.render('EventDiscoveryScreen')
+  nodes(tree).find(node => node.props?.['aria-label'] === 'Search events').props.onChange({ target: { value: 'no-match' } })
+  tree = view.render('EventDiscoveryScreen')
+  assert.ok(text(tree).includes('No events match just yet'))
+  nodes(tree).find(node => node.props?.['aria-label'] === 'Event city').props.onChange({ target: { value: 'other' } })
+  view.render('EventDiscoveryScreen'); await new Promise(setImmediate)
+  tree = view.render('EventDiscoveryScreen')
+  assert.ok(text(tree).includes('London night'))
+  assert.equal(text(tree).includes('Member coffee'), false)
+  assert.equal(live.cityId, 'home')
+  assert.deepEqual(calls.find(([name]) => name === 'list_discovery_city_events')[1], { p_city: 'other' })
+  assert.equal(calls.filter(([name]) => name === 'list_scheduled_posts').length, 1)
+  view.close()
+})
+
+test('scheduled plan creation exposes supported interests with a seven-selection cap and retains the native date label', async () => {
+  const interests = ['Coffee', 'Books', 'Music', 'Art', 'Food', 'Walking', 'Film', 'Games']
+  const updates = [], notices = []
+  const state = { createStep: 2, createMode: 'scheduled', live: {}, user: { interests: ['Coffee'] }, draft: { intent: 'coffee', prefs: interests.slice(0, 7), durationMin: 30, radiusKm: 1, note: '', scheduledAt: '' } }
+  const view = await fixture('components/upcatch/create-flow.tsx', {
+    '@/lib/haptics': { haptic() {} },
+    '@/lib/upcatch-data': { ...data, INTENTS: [], INTERESTS: interests, VENUES: [] },
+    './app-provider': { useUpCatch: () => ({ state, actions: { updateDraft: value => updates.push(value), showToast: value => notices.push(value) } }) },
+  })
+  const tree = view.render('CreateFlow')
+  const chips = nodes(tree).filter(node => node.type === 'Chip')
+  assert.equal(chips.some(node => text(node) === 'Verified ID only'), false)
+  chips.find(node => text(node) === 'Games').props.onClick()
+  assert.equal(updates.length, 0)
+  assert.deepEqual(notices, ['Choose up to seven interests.'])
+  chips.find(node => text(node) === 'Coffee').props.onClick()
+  assert.equal(updates[0].prefs.length, 6)
+  assert.ok(nodes(tree).some(node => node.type === 'label' && node.props.htmlFor === 'upcatch-scheduled-at'))
+  view.close()
+})
+
+test('event friend picker caps selected recipients and preserves selection after failed delivery for retry', async t => {
+  const before = { fetch: global.fetch }
+  global.fetch = async () => ({ ok: true })
+  t.after(() => Object.assign(global, before))
+  const calls = [], sent = []
+  let attempts = 0
+  const view = await fixture('components/upcatch/event-invite-sheet.tsx', {
+    '@/lib/supabase/client': { createClient: () => ({ rpc: async (name, args) => {
+      calls.push([name, args])
+      if (name === 'list_discovery_friends') return { data: Array.from({ length: 15 }, (_, i) => ({ id: 'friend-' + i, name: 'Friend ' + i, invited: i === 0 })) }
+      return ++attempts === 1 ? { error: { message: 'Offline' } } : { error: null }
+    } }) },
+    '@/lib/discovery-events': { discoveryCover: () => '/placeholder.svg' },
+    './app-provider': { useUpCatch: () => ({ state: { live: { memberId: 'me' } } }) },
+  })
+  const props = { event: { id: 'event-a' }, invited: [], onClose() {}, onSent: ids => sent.push(ids) }
+  view.render('EventInviteSheet', props); await new Promise(setImmediate)
+  let tree = view.render('EventInviteSheet', props)
+  nodes(tree).find(node => node.type === 'button' && text(node) === 'Select all').props.onClick()
+  tree = view.render('EventInviteSheet', props)
+  assert.ok(text(tree).includes('10 selected'))
+  const send = () => nodes(tree).find(node => node.type === 'PrimaryButton').props.onClick()
+  send(); await new Promise(setImmediate)
+  tree = view.render('EventInviteSheet', props)
+  assert.ok(text(tree).includes('Invites could not be sent. Please try again.'))
+  assert.ok(text(tree).includes('10 selected'))
+  assert.equal(sent.length, 0)
+  send(); await new Promise(setImmediate)
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].length, 10)
+  assert.equal(sent[0].includes('friend-0'), false)
+  assert.deepEqual(calls.filter(([name]) => name === 'invite_discovery_friends')[0][1].p_friends, sent[0])
+  view.close()
+})
+
 test('native pending invite opens the incoming request list and refreshes state without confirming friendship', async t => {
   const previousWindow = global.window, previousDocument = global.document
   const calls = []
@@ -117,7 +220,7 @@ test('event invitation stays pending in its friend chat until Accept, then shows
   } }
   const imports = {
     '@/lib/supabase/client': { createClient: () => client },
-    '@/lib/discovery-plans': { discoveryCover: () => '/placeholder.svg' },
+    '@/lib/discovery-events': { discoveryCover: () => '/placeholder.svg' },
     './app-provider': { useUpCatch: () => ({ state: { live: { timezone: 'Europe/London' } }, actions: { showToast() {}, openFriendChat: id => opens.push(id) } }) },
   }
   const view = await fixture('components/upcatch/discovery-plans.tsx', imports)

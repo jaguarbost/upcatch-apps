@@ -46,26 +46,32 @@ export function LiveMeetup() {
       )}
 
       <div className="uc-journey-header pointer-events-auto absolute inset-x-4 top-[max(env(safe-area-inset-top),1rem)] flex items-center gap-3 rounded-3xl bg-foreground p-3 text-background shadow-xl animate-in fade-in slide-in-from-top-4">
-        <span className={cn('grid size-12 shrink-0 place-items-center rounded-2xl', arrived ? 'bg-primary text-primary-foreground' : 'bg-live text-live-foreground')}>
-          {arrived ? <Check className="size-6" aria-hidden="true" /> : <Navigation className="size-6" aria-hidden="true" />}
+        <span className={cn('grid size-9 shrink-0 place-items-center rounded-xl', arrived ? 'bg-primary text-primary-foreground' : 'bg-live text-live-foreground')}>
+          {arrived ? <Check className="size-5" aria-hidden="true" /> : <Navigation className="size-5" aria-hidden="true" />}
         </span>
         <div className="min-w-0 flex-1" aria-live="polite">
-          <p className="font-display text-lg leading-tight font-bold">
+          <p className="line-clamp-2 font-display text-lg leading-tight font-bold">
             {arrived ? (partnerHere ? `${m.person.name} is here too` : 'You’ve arrived') : (state.live ? 'You matched with '+m.person.name : `${meEta} min to ${venue.name.split(' ')[0]}`)}
           </p>
           <p className="text-sm opacity-70">
             {intent.label} · {m.startLabel}–{m.endLabel}
           </p>
         </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+        <button type="button" onClick={()=>actions.openMessages('live')} aria-label={`Message ${m.person.name}`} className="press flex min-h-11 w-9 flex-col items-center justify-center gap-1">
+          <span className="grid size-8 place-items-center rounded-full bg-background/15"><MessageCircle className="size-4" aria-hidden="true" /></span>
+          <span className="text-[9px] font-semibold leading-none">Messages</span>
+        </button>
         <button
           type="button"
           onClick={() => setSheet('safety')}
           aria-label="Open safety centre"
-          className="press flex shrink-0 flex-col items-center gap-1"
+          className="press flex min-h-11 w-8 flex-col items-center justify-center gap-1"
         >
-          <span className="grid size-11 place-items-center rounded-full bg-destructive text-destructive-foreground"><ShieldAlert className="size-5" aria-hidden="true" /></span>
+          <span className="grid size-7 place-items-center rounded-full bg-destructive text-destructive-foreground"><ShieldAlert className="size-3.5" aria-hidden="true" /></span>
           <span className="text-[9px] font-semibold leading-none text-destructive">Safety</span>
         </button>
+        </div>
       </div>
 
       <div className="uc-journey-panel absolute inset-x-0 bottom-20">

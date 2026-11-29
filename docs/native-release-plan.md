@@ -6,6 +6,11 @@
 
 **Architecture:** Keep one deployed UpCatch backend and the existing Supabase project. The iOS and Android packages are separate clients of that backend; they must not create another database or copy server secrets into the binary. The current `CAPACITOR_SERVER_URL` setting is for device development only.
 
+## Discover and web screen parity — 2.0.9/build 15 — 2026-11-29
+
+- Adapted the web Discover feed, filters/city browsing, ticket links, friend invitation picker, scheduled interests, profile ordering, notification read controls and compact meetup header. Retained native auth, onboarding, QR/camera recovery, OneSignal, existing appearance preference values and event schedules in friend Messages/My meetups. The web project was read only; no database or hosted deployment occurred.
+- Local interaction/browser evidence and hosted prerequisites are recorded in [native-discover-release.md](native-discover-release.md). Mocked Chrome checks passed at 390×844 and 320×568 with light/dark system changes. No physical device is attached; installed-device acceptance checks remain outstanding, so progress stays 25% (3/12).
+
 ## Personal invitations and accepted event plans — 2.0.8/build 14 — 2026-11-28
 
 - Added account-bound pending invitation persistence through Capacitor Preferences, UUID-validated HTTPS/custom links, signup metadata recovery, completed-onboarding redemption and explicit friend-request acceptance through the existing QR/friend list. Link creation uses the member-scoped RPC and existing native share plugin; failures offer retry instead of an untracked landing URL. Account switches/signout invalidate pending claims.

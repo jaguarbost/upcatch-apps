@@ -1,6 +1,6 @@
 'use client'
 
-import { ArrowLeft, Bell, ChevronRight, Inbox } from 'lucide-react'
+import { ArrowLeft, Bell, CheckCheck, ChevronRight, Inbox } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useUpCatch, type Tab } from './app-provider'
@@ -26,6 +26,7 @@ export function NotificationsScreen() {
   const [items, setItems] = useState<Notification[]>([])
   const [loading, setLoading] = useState(Boolean(state.live))
   const [error, setError] = useState('')
+  const [markingAll,setMarkingAll] = useState(false)
   const now = useNudgeClock()
   const visibleItems = items.filter(item => item.destination !== 'nudges' || nudgeTimeLeft(item.created_at, now) > 0)
 
@@ -47,6 +48,22 @@ export function NotificationsScreen() {
     window.addEventListener('upcatch:native-resume', onFocus)
     return () => { window.clearInterval(timer); window.removeEventListener('focus', onFocus); window.removeEventListener('upcatch:native-resume', onFocus) }
   }, [refresh])
+
+  const markAllRead=async()=>{
+    if(!state.live||markingAll)return
+    setMarkingAll(true);setError('')
+    try {
+      const readAt=new Date().toISOString()
+      const {error:updateError}=await createClient().from('member_notifications')
+        .update({read_at:readAt}).eq('user_id',state.live.memberId).is('read_at',null)
+      if(updateError){setError('Notifications could not be marked as read. Please retry.');return}
+      setItems(current=>current.map(item=>item.read_at?item:{...item,read_at:readAt}))
+      window.dispatchEvent(new Event('upcatch:notifications-updated'))
+      actions.showToast('All notifications marked as read.')
+      await refresh()
+    } catch {setError('Connection lost. Please try again.')}
+    finally {setMarkingAll(false)}
+  }
 
   const open = async (item: Notification) => {
     if (item.destination === 'nudges' && nudgeTimeLeft(item.created_at, Date.now()) <= 0) return
@@ -72,6 +89,7 @@ export function NotificationsScreen() {
       <div className="flex-1"><h1 className="font-display text-3xl font-extrabold">Notifications</h1><p className="text-sm text-muted-foreground">See what brought you back to UpCatch.</p></div>
       <Bell className="size-6 text-primary" aria-hidden="true" />
     </header>
+    <div className="flex justify-end px-4 pb-3"><button type="button" onClick={()=>{void markAllRead()}} disabled={!state.live||loading||markingAll} aria-busy={markingAll} className="press inline-flex min-h-11 items-center gap-2 rounded-xl bg-primary/10 px-3 text-sm font-bold text-primary disabled:opacity-50"><CheckCheck className="size-4" aria-hidden="true" />{markingAll?'Marking as read...':'Mark all read'}</button></div>
     <div className="flex-1 overflow-y-auto px-4 pb-28">
       {error && <p role="alert" className="mb-3 rounded-2xl bg-primary/10 px-4 py-3 text-sm font-semibold text-primary">{error}</p>}
       {loading ? <p className="py-8 text-center text-sm text-muted-foreground">Loading notifications…</p>

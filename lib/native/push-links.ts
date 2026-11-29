@@ -1,7 +1,7 @@
 import { parseUpCatchAppLink } from '../app-links'
 
 export function nativePushLink(route: string, chat?: string, post?: string, peer?: string): string | null {
-  if (['wall', 'nudges', 'notifications', 'meetups'].includes(route)) return `uk.co.upcatch.app://app/${route}`
+  if (['discover', 'wall', 'nudges', 'notifications', 'meetups'].includes(route)) return `uk.co.upcatch.app://app/${route}`
   if (route !== 'messages') return null
   const url = new URL('uk.co.upcatch.app://app/messages')
   if (chat === 'friend') {

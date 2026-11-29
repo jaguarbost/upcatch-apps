@@ -3,7 +3,7 @@
 import { BadgeCheck, Car, ChevronLeft, Footprints, LoaderCircle, X } from 'lucide-react'
 import { useEffect } from 'react'
 import { haptic } from '@/lib/haptics'
-import { INTENTS, VENUES, intentById } from '@/lib/upcatch-data'
+import { INTENTS, INTERESTS, VENUES, intentById } from '@/lib/upcatch-data'
 import { cn } from '@/lib/utils'
 import { useUpCatch } from './app-provider'
 import { BottomSheet, Chip, PrimaryButton } from './primitives'
@@ -162,22 +162,26 @@ export function CreateFlow() {
               />
             </Field>
 
-            <Field label="Preferences (optional)">
+            <Field label={state.createMode === 'scheduled' ? 'Interests (optional)' : 'Preferences (optional)'}>
               <div className="flex flex-wrap gap-2">
-                {[...PREFS, ...state.user.interests.slice(0, 3)].map((p) => (
+                {(state.createMode === 'scheduled' ? INTERESTS : [...PREFS, ...state.user.interests.slice(0, 3)]).map((p) => (
                   <Chip
                     key={p}
                     active={d.prefs.includes(p)}
-                    onClick={() =>
+                    onClick={() => {
+                      if (state.createMode === 'scheduled' && !d.prefs.includes(p) && d.prefs.filter(item => INTERESTS.includes(item)).length >= 7) {
+                        actions.showToast('Choose up to seven interests.'); return
+                      }
                       actions.updateDraft({
                         prefs: d.prefs.includes(p) ? d.prefs.filter((x) => x !== p) : [...d.prefs, p],
                       })
-                    }
+                    }}
                   >
                     {p}
                   </Chip>
                 ))}
               </div>
+              {state.createMode === 'scheduled' && <p className="text-xs text-muted-foreground">Choose up to seven interests. Your invite is shown within 10 miles of your approximate location when posted.</p>}
             </Field>
           </div>
           <footer className="border-t border-border bg-card px-5 pt-3 pb-safe">

@@ -15,8 +15,13 @@ export function parseUpCatchAppLink(raw: string): string | null {
   } else if (url.origin !== PUBLIC_ORIGIN || url.pathname !== '/app') return null
 
   const view = url.protocol === NATIVE_SCHEME ? url.pathname.slice(1) : url.searchParams.get('view')
-  if (view !== 'messages' && view !== 'meetups' && view !== 'wall' && view !== 'nudges' && view !== 'notifications') return null
+  if (view !== 'messages' && view !== 'meetups' && view !== 'discover' && view !== 'wall' && view !== 'nudges' && view !== 'notifications') return null
   const params = new URLSearchParams({ view })
+  if (view === 'discover' && url.searchParams.has('event')) {
+    const event = url.searchParams.get('event')
+    if (!event || !UUID.test(event)) return null
+    params.set('event', event)
+  }
   if (view === 'messages') {
     const chat = url.searchParams.get('chat')
     if (chat === 'live') params.set('chat', 'live')

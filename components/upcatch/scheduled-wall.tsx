@@ -3,7 +3,7 @@
 import { ArrowUpRight, CalendarDays, Clock3, MapPin, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
-import { INTENTS, intentById, type IntentId } from '@/lib/upcatch-data'
+import { INTENTS, INTERESTS, intentById, type IntentId } from '@/lib/upcatch-data'
 import { Chip, PersonAvatar, PrimaryButton } from './primitives'
 import { useUpCatch } from './app-provider'
 import { CancellationWarning } from './cancellation-warning'
@@ -71,7 +71,7 @@ export function ScheduledWall({ enabled }: { enabled: boolean }) {
 
   useEffect(() => {
     if (enabled) void loadPage(null, true, filter)
-  }, [enabled, filter, loadPage])
+  }, [enabled, filter, loadPage, state.locationCenter])
 
   async function requestJoin(postId: string) {
     if (workingId) return
@@ -82,6 +82,7 @@ export function ScheduledWall({ enabled }: { enabled: boolean }) {
       if (saveError) throw saveError
       setPosts((current) => current.map((post) => post.post_id === postId ? { ...post, request_status: 'pending' } : post))
       setNotice('Request sent. The post owner can accept or reject it.')
+      void fetch('/api/notifications', { method: 'POST' }).catch(() => undefined)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not send your request.')
     } finally {
@@ -99,6 +100,7 @@ export function ScheduledWall({ enabled }: { enabled: boolean }) {
       })
       if (saveError) throw saveError
       setNotice(accept ? 'Request accepted.' : 'Request declined.')
+      if (accept) void fetch('/api/notifications', { method: 'POST' }).catch(() => undefined)
       await loadPage(null, true, filter)
       if (accept) await actions.refreshFriends()
     } catch (cause) {
@@ -117,7 +119,7 @@ export function ScheduledWall({ enabled }: { enabled: boolean }) {
       if (saveError) throw saveError
       setPosts((current) => current.filter((post) => post.post_id !== postId))
       setConfirmCancel(null)
-      setNotice(matched ? 'Meetup cancelled for both of you.' : 'Your post was removed from Events.')
+      setNotice(matched ? 'Meetup cancelled for both of you.' : 'Your invite was removed from Events.')
       if(matched)await actions.refreshFriends()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not remove your post.')
@@ -136,9 +138,9 @@ export function ScheduledWall({ enabled }: { enabled: boolean }) {
     <div className="flex items-center justify-between gap-3">
       <div>
         <h2 className="font-display text-xl font-extrabold">Scheduled invites</h2>
-        <p className="text-xs text-muted-foreground">Plans in your city. Meet only at a public venue.</p>
+        <p className="text-xs text-muted-foreground">Plans within 10 miles of your saved area. Meet at a public venue.</p>
       </div>
-      <button type="button" onClick={() => void loadPage(null, true, filter)} disabled={loading} aria-label="Refresh events" className="press grid size-11 shrink-0 place-items-center rounded-full bg-muted disabled:opacity-50">
+      <button type="button" onClick={() => { void (async () => { if (await actions.requestLocation(true,true)) await loadPage(null, true, filter) })() }} disabled={loading} aria-label="Update location and refresh events" className="press grid size-11 shrink-0 place-items-center rounded-full bg-muted disabled:opacity-50">
         <RefreshCw className={loading ? 'size-5 animate-spin' : 'size-5'} aria-hidden="true" />
       </button>
     </div>
@@ -162,7 +164,7 @@ export function ScheduledWall({ enabled }: { enabled: boolean }) {
         const activity = intentById(post.intent)
         const ActivityIcon = activity.icon
         const initials = post.author_name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase() || '?'
-        const visiblePreferences = post.preferences.filter((preference) => preference !== 'Verified ID only' && preference !== 'Similar age')
+        const visiblePreferences = post.preferences.filter((preference) => INTERESTS.includes(preference))
         return <li key={post.post_id} className="overflow-hidden rounded-3xl border border-primary/15 bg-card shadow-md shadow-primary/5">
           <div className="h-1.5 bg-live" aria-hidden="true" />
           <div className="p-4">
@@ -198,7 +200,7 @@ export function ScheduledWall({ enabled }: { enabled: boolean }) {
                 <MapPin className="size-4 text-primary" aria-hidden="true" /> Can travel {Number((post.radius_km / 1.609344).toFixed(1))} mi
               </span>
             </div>
-            {visiblePreferences.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Host preferences">
+            {visiblePreferences.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Invite interests">
               {visiblePreferences.map((preference) => <span key={preference} className="rounded-full bg-live/25 px-2.5 py-1 text-[11px] font-semibold">{preference}</span>)}
             </div>}
           {post.post_status === 'matched' && <p className="mt-3 rounded-xl bg-live/20 px-3 py-2 text-xs font-semibold">Request accepted{post.accepted_name ? ' for ' + post.accepted_name : ''}. Agree on a public meeting place.</p>}

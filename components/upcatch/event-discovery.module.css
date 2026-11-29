@@ -1,0 +1,34 @@
+.screen { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px)); }
+.viewport { position: relative; flex: 1; min-height: 0; width: 100%; max-width: 520px; margin-inline: auto; }
+.feed { position: relative; height: 100%; overflow: hidden; overscroll-behavior: contain; touch-action: pan-x pinch-zoom; outline: none; }
+.feed::-webkit-scrollbar { display: none; }
+.feed:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; border-radius: 28px; }
+.slide { position: absolute; inset: 0; height: 100%; padding: 0 12px 10px; will-change: transform; }
+.story { display: grid; grid-template-rows: minmax(100px, 42%) minmax(0, 1fr); height: 100%; overflow: hidden; border: 1px solid var(--border); border-radius: 28px; background: var(--card); box-shadow: 0 6px 20px rgb(0 0 0 / .04); container: event-story / size; }
+.photo { position: relative; min-height: 0; overflow: hidden; background: var(--muted); }
+.body { display: flex; flex-direction: column; gap: 12px; min-height: 0; padding: 20px; }
+.title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; flex-shrink: 0; font-family: var(--font-bricolage), sans-serif; font-size: 28px; line-height: 1.08; font-weight: 800; }
+.metadata { display: flex; flex-direction: column; gap: 7px; flex-shrink: 0; font-size: 12px; font-weight: 600; }
+.metadata p { display: flex; align-items: center; gap: 8px; }
+.metadata svg { flex-shrink: 0; }
+.description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; min-height: 0; color: var(--muted-foreground); font-size: 14px; line-height: 1.5; }
+.actions { margin-top: auto; flex-shrink: 0; }
+.inviteButton { min-height: 50px; font-size: 14px; }
+.pagination { display: flex; align-items: center; justify-content: center; gap: 24px; flex-shrink: 0; padding: 0 16px 6px; }
+@container event-story (max-height: 570px) {
+  .body { gap: 9px; padding: 16px; }
+  .title { font-size: 24px; }
+  .description { -webkit-line-clamp: 2; font-size: 13px; }
+  .metadata { gap: 5px; font-size: 11px; }
+  .inviteButton { min-height: 44px; font-size: 14px; }
+}
+@container event-story (max-height: 430px) {
+  .body { gap: 7px; padding: 12px 14px; }
+  .title { font-size: 21px; }
+  .description { -webkit-line-clamp: 1; font-size: 12px; }
+  .metadata { gap: 4px; font-size: 10px; }
+  .inviteButton { min-height: 40px; }
+}
+@media (min-width: 1024px) {
+  .screen { background-image: radial-gradient(ellipse at 15% 35%, color-mix(in srgb, var(--live) 10%, transparent), transparent 55%), radial-gradient(ellipse at 85% 65%, color-mix(in srgb, var(--primary) 5%, transparent), transparent 55%); }
+}

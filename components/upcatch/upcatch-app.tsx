@@ -15,6 +15,7 @@ import { NEARBY_BLOBS, VENUES, venueById } from '@/lib/upcatch-data'
 import { ActivityScreen } from './activity-screen'
 import { UpCatchProvider, useUpCatch, useVenueLookup } from './app-provider'
 import { BottomNav } from './bottom-nav'
+import { EventDiscoveryScreen } from './event-discovery-screen'
 import { CreateFlow, venuesForIntent } from './create-flow'
 import { FriendAlert } from './friend-alert'
 import { FriendsSheet } from './friends-sheet'
@@ -77,7 +78,7 @@ function Shell() {
 
   return (
     <>
-      <div className="absolute inset-0 z-0">
+      {state.tab !== 'discover' && <div className="absolute inset-0 z-0">
         <MapCanvas
           recenterKey={state.recenterKey}
           center={state.locationCenter}
@@ -101,13 +102,14 @@ function Shell() {
               : undefined
           }
         />
-      </div>
+      </div>}
 
       {showMapUi && (state.phase === 'idle' || state.phase === 'free') && <MapHome />}
       {showMapUi && state.phase === 'hosting' && <WaitingPanel />}
       {showMapUi && inJourney && <LiveMeetup />}
 
       {state.tab === 'messages' && !picking && <MessagesScreen />}
+      {state.tab === 'discover' && !picking && <EventDiscoveryScreen />}
       {state.tab === 'activity' && !picking && <ActivityScreen />}
       {state.tab === 'meetups' && !picking && <MeetupsScreen />}
       {state.tab === 'wall' && !picking && <WallScreen />}
@@ -119,7 +121,7 @@ function Shell() {
       {state.createStep === 0 && state.phase !== 'rating' && <BottomNav />}
       {state.phase === 'rating' && <RatingScreen />}
       {state.tab==='map' && inJourney && state.createStep===0 && <div className="absolute left-4 top-[max(env(safe-area-inset-top),1rem)] z-35 hidden lg:block"><BrandBadge /></div>}
-      {state.createStep===0 && state.phase!=='rating' && state.tab!=='notifications' && <>{!(showMapUi&&inJourney)&&<MessagesButton />}<AlertsButton /></>}
+      {state.createStep===0 && state.phase!=='rating' && state.tab!=='notifications' && state.tab!=='discover' && <>{!(showMapUi&&inJourney)&&<MessagesButton />}<AlertsButton /></>}
       <MatchOverlay />
       <ScheduledPairOverlay />
       {state.live && state.locationPrompt && <LocationPermission />}

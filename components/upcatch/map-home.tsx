@@ -31,6 +31,7 @@ export function MapHome() {
   // Requested display count; never used for real matching/account data.
   const [nearbyCount, setNearbyCount] = useState(12)
   useEffect(() => {
+    if (state.live) return
     const key = 'upcatch:display-nearby-count'
     let count = Math.floor(Math.random() * 16) + 5
     try {
@@ -48,7 +49,7 @@ export function MapHome() {
       })
     }, 7000)
     return () => window.clearInterval(timer)
-  }, [])
+  }, [state.live])
 
   return (
     <div className="pointer-events-none absolute inset-0 z-10">
@@ -63,7 +64,7 @@ export function MapHome() {
         </button>
       </MapTopBar>
 
-      <div className="pointer-events-auto absolute top-24 left-4 flex items-center gap-2 rounded-full bg-foreground py-1.5 pr-3.5 pl-1.5 text-background shadow-lg">
+      {!state.live && <div className="pointer-events-auto absolute top-24 left-4 flex items-center gap-2 rounded-full bg-foreground py-1.5 pr-3.5 pl-1.5 text-background shadow-lg">
         <div className="flex" aria-label="Demo profile photos">
           {PEOPLE.slice(0, 3).map((p) => (
             // eslint-disable-next-line @next/next/no-img-element
@@ -73,7 +74,7 @@ export function MapHome() {
         <p className="text-sm font-semibold">
           <span className="text-live">{nearbyCount}</span> people nearby are free
         </p>
-      </div>
+      </div>}
 
       <div className={cn('uc-map-panel absolute inset-x-0 flex flex-col gap-3 px-3', state.incoming ? 'bottom-24' : 'bottom-32')}>
         {state.live && !state.incoming && <div className="pointer-events-auto self-end"><LearnMoreButton /></div>}
@@ -96,7 +97,7 @@ export function MapHome() {
                   {state.availabilityBusy ? (
                     <><LoaderCircle className="size-4 animate-spin" aria-hidden="true" />{free ? 'Going offline...' : 'Going online...'}</>
                   ) : free ? (
-                    <><LiveDots className="text-foreground" />Finding people nearby</>
+                    <><LiveDots className="text-foreground" />Searching people in 1 mile</>
                   ) : 'Go visible to verified people nearby'}
                 </p>
               </div>

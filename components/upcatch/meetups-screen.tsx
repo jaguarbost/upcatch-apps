@@ -92,7 +92,7 @@ export function MeetupsScreen() {
                 </>
               )}
             </button>
-          ) : state.scheduledPlans.length===0 ? (
+          ) : state.scheduledPlans.length===0 && eventCount===0 ? (
             <EmptyMeetups
               icon={<Compass className="size-8 text-muted-foreground" aria-hidden="true" />}
               title="Nothing active"

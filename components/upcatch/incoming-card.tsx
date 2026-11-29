@@ -79,7 +79,7 @@ export function IncomingCard({ offer }: { offer: Offer }) {
               {state.live ? (offer.person.ratingReceived == null ? String.fromCharCode(8212) : offer.person.ratingReceived.toFixed(1)) : offer.person.rating.toFixed(1)}
             </span>
             <span className="text-muted-foreground">{state.live ? 'Nearby' : '~'+offer.person.distanceKm+' km away'}</span>
-            <span className="text-muted-foreground">Show-up {state.live ? (offer.person.showUpPercent == null ? '?' : offer.person.showUpPercent+'%') : '98%'}</span>
+            <span className="text-muted-foreground">Show-up {state.live ? (offer.person.showUpPercent == null ? String.fromCharCode(8212) : offer.person.showUpPercent+'%') : '98%'}</span>
           </div>
         </div>
       </div>

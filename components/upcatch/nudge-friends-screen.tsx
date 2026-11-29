@@ -20,7 +20,13 @@ export function NudgeFriendsScreen() {
   const [notice, setNotice] = useState('')
   const [helpOpen, setHelpOpen] = useState(false)
   const helpDialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => { if (helpOpen) helpDialog.current?.showModal() }, [helpOpen])
+  const helpButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => { if (helpOpen && helpDialog.current && !helpDialog.current.open) helpDialog.current.showModal() }, [helpOpen])
+  function closeHelp() {
+    helpDialog.current?.close()
+    setHelpOpen(false)
+    helpButton.current?.focus()
+  }
 
   const refresh = useCallback(async () => {
     if (!state.live) { setNearbyIds(new Set()); return }
@@ -80,7 +86,7 @@ export function NudgeFriendsScreen() {
     <header className="flex items-center gap-3 px-5 pt-[max(env(safe-area-inset-top),1.5rem)] pb-4">
       <button type="button" onClick={() => actions.setTab('profile')} aria-label="Back to profile" className="press grid size-11 place-items-center rounded-full bg-card"><ArrowLeft className="size-5" aria-hidden="true" /></button>
       <div><h1 className="font-display text-3xl font-extrabold">Nudge friends</h1><p className="text-sm text-muted-foreground">Let a friend know you want to connect.</p>
-        <button type="button" aria-haspopup="dialog" onClick={() => setHelpOpen(true)} className="press inline-flex min-h-11 items-center gap-1.5 rounded-lg text-xs font-bold text-primary focus-visible:ring-2 focus-visible:ring-primary"><CircleHelp className="size-4" aria-hidden="true" />What is a nudge?</button>
+        <button ref={helpButton} type="button" aria-haspopup="dialog" onClick={() => setHelpOpen(true)} className="press inline-flex min-h-11 items-center gap-1.5 rounded-lg text-xs font-bold text-primary focus-visible:ring-2 focus-visible:ring-primary"><CircleHelp className="size-4" aria-hidden="true" />What is a nudge?</button>
       </div>
     </header>
 
@@ -124,14 +130,15 @@ export function NudgeFriendsScreen() {
         })}</ul>
       </> : <p className="mt-3 text-sm text-muted-foreground">No friends available to nudge right now.</p>}
     </section>
-    {helpOpen && <dialog ref={helpDialog} onCancel={() => setHelpOpen(false)} aria-labelledby="nudge-help-title" aria-describedby="nudge-help-description" className="fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-sm overflow-y-auto rounded-3xl border border-border bg-card p-5 text-foreground shadow-xl backdrop:bg-black/60">
+    {helpOpen && <dialog ref={helpDialog} onCancel={event => { event.preventDefault(); closeHelp() }} aria-labelledby="nudge-help-title" aria-describedby="nudge-help-description" className="fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-sm overflow-y-auto rounded-3xl border border-border bg-card p-5 text-foreground shadow-xl backdrop:bg-foreground/60">
       <h2 id="nudge-help-title" className="font-display text-xl font-extrabold">What is a nudge?</h2>
       <div id="nudge-help-description" className="mt-3 space-y-3 text-sm leading-relaxed text-muted-foreground">
         <p>A nudge lets a friend know you would like to catch up. Tap a friend to send one, or choose Nudge all friends.</p>
         <p>Your friend can tap your nudge to open your private chat and make plans. There is no need to accept or reject it.</p>
         <p>Nudges last 30 minutes. The countdown shows how long is left. When it expires, you can nudge again. Your chat stays available.</p>
+        <p>Push alerts keep the sender&apos;s name private. Open UpCatch to see who nudged you.</p>
       </div>
-      <PrimaryButton onClick={() => setHelpOpen(false)} className="mt-5 h-12 w-full text-sm">Got it</PrimaryButton>
+      <PrimaryButton onClick={closeHelp} className="mt-5 h-12 w-full text-sm">Got it</PrimaryButton>
     </dialog>}
   </main>
 }

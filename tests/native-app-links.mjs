@@ -13,6 +13,14 @@ new Function('exports', ts.transpileModule(await readFile('lib/friend-invites.ts
 new Function('require', 'exports', compiled)(() => invites, exports)
 const { parseUpCatchAppLink } = exports
 
+test('Discover links preserve an event UUID and reject untrusted event destinations', () => {
+  const id = '11111111-1111-4111-8111-111111111111'
+  assert.equal(parseUpCatchAppLink(`https://www.upcatch.uk/app?view=discover&event=${id}`), `/app?view=discover&event=${id}`)
+  assert.equal(parseUpCatchAppLink(`uk.co.upcatch.app://app/discover?event=${id}`), `/app?view=discover&event=${id}`)
+  assert.equal(parseUpCatchAppLink('https://www.upcatch.uk/app?view=discover&event=invalid'), null)
+  assert.equal(parseUpCatchAppLink(`https://evil.example/app?view=discover&event=${id}`), null)
+})
+
 test('native nudge links resolve to the app screen without accepting foreign origins', () => {
   assert.equal(parseUpCatchAppLink('uk.co.upcatch.app://app/nudges'), '/app?view=nudges')
   assert.equal(parseUpCatchAppLink('https://www.upcatch.uk/app?view=nudges'), '/app?view=nudges')

@@ -7,7 +7,7 @@ workflows:
       app_store_connect: Upcatch
     environment:
       node: 22
-      xcode: 26.3
+      xcode: 27.2
       groups:
         - upcatch_native_public
       ios_signing:
