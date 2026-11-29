@@ -10,6 +10,7 @@
 
 - Adapted the web Discover feed, filters/city browsing, ticket links, friend invitation picker, scheduled interests, profile ordering, notification read controls and compact meetup header. Retained native auth, onboarding, QR/camera recovery, OneSignal, existing appearance preference values and event schedules in friend Messages/My meetups. The web project was read only; no database or hosted deployment occurred.
 - Local interaction/browser evidence and hosted prerequisites are recorded in [native-discover-release.md](native-discover-release.md). Mocked Chrome checks passed at 390×844 and 320×568 with light/dark system changes. No physical device is attached; installed-device acceptance checks remain outstanding, so progress stays 25% (3/12).
+- Code/assets pushed to native main at `993ce3d`; Codemagic now pins Xcode 27.2. Final signed Android AAB is 21,773,570 bytes at `android/app/build/outputs/bundle/release/app-release.aab`, SHA-256 `98AAE3A77CEBA7DBA48D2BB206B9BFD00228321B122CD7F81ACB49AFC703390B`. Jarsigner and bundletool validation passed, version 2.0.9/code 15 and packaged final assets verified. All 110 native, four catalogue and 13 push tests passed, alongside image, typecheck, Next/Vite production, sync and metadata checks. No store upload; iOS cloud archive remains unverified.
 
 ## Personal invitations and accepted event plans — 2.0.8/build 14 — 2026-11-28
 

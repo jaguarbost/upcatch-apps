@@ -34,4 +34,10 @@ Confirm these contracts exist in the shared backend from the **web project's wor
 
 ## Android artifact
 
-Build uses `scripts/build-android-aab.ps1 -Offline -RequireExistingKey` and the existing upload key. Final artifact evidence is recorded after signature and manifest validation. No store upload is authorized or performed.
+Built with `scripts/build-android-aab.ps1 -Offline -RequireExistingKey` using the existing upload key. Code and final synced assets are pushed to native `main` at `993ce3d`; remote web main was checked read-only and remained `4545962`.
+
+- Exact path: `C:\Users\dipti\upcatch-capacitor\android\app\build\outputs\bundle\release\app-release.aab`
+- Size: **21,773,570 bytes**.
+- SHA-256: `98AAE3A77CEBA7DBA48D2BB206B9BFD00228321B122CD7F81ACB49AFC703390B`.
+- Existing-key signature verified with jarsigner. Bundletool 1.18.3 validation passed; manifest reports **2.0.9 / 15**. Packaged index and main JavaScript match the final synced native bundle byte for byte; Discover artwork is present.
+- The earlier intermediate build was replaced. No APK or IPA was generated in this update. No app-store upload or publication was performed. The iOS Xcode 27.2 cloud archive remains to be run with the refreshed provisioning profile.
