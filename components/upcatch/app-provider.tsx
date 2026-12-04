@@ -7,6 +7,8 @@ import { setPushEnabled as changePushEnabled, restorePush, detachPush } from '@/
 import { LocationError, saveBrowserLocation } from '@/lib/browser-location'
 import { observeLocationPermission } from '@/lib/browser-permissions'
 import { haptic } from '@/lib/haptics'
+import { SingleRead, pollReads, readWithSignal } from '@/lib/network-work'
+import { deliverMessage } from '@/lib/message-delivery'
 import {
   INCOMING_OFFERS,
   INTERESTS,
@@ -529,43 +531,42 @@ function useUpCatchState(initial?: LiveBootstrap) {
   const seenScheduledPlans = useRef(new Set<string>())
   const snapshot = useRef<LiveState | null>(null)
   const snapshotVersion=useRef(0)
+  const liveRead=useRef(new SingleRead())
+  const plansRead=useRef(new SingleRead())
+  const uncertainAction=useRef(false)
+  const confirmedAction=useRef<string|null>(null)
   const makePerson = useCallback((name: string, id: string): Person => ({
     id,name,initials:name.trim().slice(0,2).toUpperCase(),age:0,photo:'',bio:'',interests:[],distanceKm:0,
     approx:initial?.center??[0,0],walkMin:0,driveMin:0,rating:0,meetups:0,
     verified:{id:false,photo:false,phone:false},compatibility:0,lookFor:'Say hello at the agreed venue',
   }),[initial])
-  const refreshLive = useCallback(async () => {
+  const refreshScheduled = useCallback(() => plansRead.current.run(async signal => {
     if(!initial || !onboarded)return
-    const version=++snapshotVersion.current
-    const client=createClient()
-    const [{data,error},{data:plans,error:planError}]=await Promise.all([
-      client.rpc('my_live_state'),client.rpc('my_scheduled_plans'),
-    ])
-    if(error){showToast('Meetup status could not be loaded. Please try again.');return}
-    if(planError){showToast('Scheduled meetup status could not be loaded. Please try again.');return}
-    if(version!==snapshotVersion.current)return
-    const s=data as LiveState
+    const {data:plans,error}=await readWithSignal(createClient().rpc('my_scheduled_plans'),signal)
+    if(signal.aborted)return
+    if(error)throw error
     const nextPlans=(plans??[]) as ScheduledPlan[]
     const nextPlan=nextPlans[0]??null
-    const scheduledResults=await Promise.all(nextPlans.map(async item=>({postId:item.post_id,result:await client.rpc('list_scheduled_messages',{p_post:item.post_id})})))
-    if(version!==snapshotVersion.current)return
     setScheduledPlan(nextPlan)
     setScheduledPlans(nextPlans)
-    const nextMessageMap:Record<string,Message[]>={}
-    for(const item of scheduledResults){
-      if(item.result.error){showToast('Scheduled messages could not be loaded. Please try again.');continue}
-      nextMessageMap[item.postId]=(item.result.data??[]).map((row:{id:number;body:string;sender_is_me:boolean;created_at?:string})=>({id:row.id,from:row.sender_is_me?'me':'them',text:row.body,created_at:row.created_at}))
-    }
-    setScheduledMessageMap(nextMessageMap)
-    setScheduledMessages(nextPlan ? nextMessageMap[nextPlan.post_id]??[] : [])
     const unseen=nextPlans.find(item=>!seenScheduledPlans.current.has(item.post_id))
     nextPlans.forEach(item=>seenScheduledPlans.current.add(item.post_id))
     if(unseen){
-      if(!s.meetup && !s.feedback_pending){
+      if(!snapshot.current?.meetup && !snapshot.current?.feedback_pending){
         setScheduledPlanFlash(unseen)
         setTimeout(()=>setScheduledPlanFlash(null),1700)
       }
     }
+  }),[initial,onboarded])
+  const refreshLive = useCallback(() => liveRead.current.run(async signal => {
+    if(!initial || !onboarded)return
+    const version=++snapshotVersion.current
+    const {data,error}=await readWithSignal(createClient().rpc('my_live_state'),signal)
+    if(signal.aborted||version!==snapshotVersion.current)return
+    if(error)throw error
+    const s=data as LiveState
+    uncertainAction.current=false
+    confirmedAction.current=null
     const before=snapshot.current?.meetup
     snapshot.current=s
     setCreationType(s.meetup?.creation_type??s.queue?.creation_type??'auto')
@@ -622,23 +623,48 @@ function useUpCatchState(initial?: LiveBootstrap) {
       if(completed){setMeetup(previousMatch.current);setPhase('rating')}
       else {setMeetup(null);setPhase('idle')}
     }
-  },[initial,onboarded,makePerson,showToast])
+  }),[initial,onboarded,makePerson,showToast])
   useEffect(()=>{
     if(!initial || !onboarded)return
-    let stopped=false
-    let timer:ReturnType<typeof setTimeout>
-    const poll=async()=>{
-      if(document.visibilityState==='visible'&&!busy.current)await refreshLive().catch(()=>undefined)
-      if(stopped)return
+    const loop=pollReads(async()=>{if(!busy.current)await refreshLive()},()=>{
       const searching=Boolean(snapshot.current?.queue||snapshot.current?.awaiting_offer||snapshot.current?.meetup?.status==='draft'||snapshot.current?.meetup?.status==='confirmed')
-      timer=setTimeout(()=>{void poll()},searching?3000:8000)
-    }
-    void poll()
-    return()=>{stopped=true;clearTimeout(timer)}
+      return searching?3000:8000
+    },false)
+    return()=>{loop.stop();liveRead.current.cancel()}
   },[initial,onboarded,refreshLive])
+  useEffect(()=>{
+    if(!initial||!onboarded)return
+    const loop=pollReads(async()=>{await refreshScheduled()},30000)
+    return()=>{loop.stop();plansRead.current.cancel()}
+  },[initial,onboarded,refreshScheduled])
+  useEffect(()=>{
+    if(!initial||tab!=='messages'||messageTarget!=='scheduled')return
+    const id=selectedScheduledPostId??scheduledPlan?.post_id
+    if(!id)return
+    const loop=pollReads(async signal=>{
+      const {data,error}=await readWithSignal(createClient().rpc('list_scheduled_messages',{p_post:id}),signal)
+      if(signal.aborted)return
+      if(error)throw error
+      const rows=(data??[]).map((row:{id:number;body:string;sender_is_me:boolean;created_at?:string})=>({id:row.id,from:row.sender_is_me?'me' as const:'them' as const,text:row.body,created_at:row.created_at}))
+      setScheduledMessageMap(current=>({...current,[id]:rows}));setScheduledMessages(rows)
+    },5000)
+    const updated=()=>loop.wake()
+    window.addEventListener('upcatch:messages-updated',updated)
+    return()=>{loop.stop();window.removeEventListener('upcatch:messages-updated',updated)}
+  },[initial,tab,messageTarget,selectedScheduledPostId,scheduledPlan?.post_id])
+  useEffect(()=>{
+    const error=()=>showToast('Connection interrupted. Keeping your last update; reconnecting.')
+    window.addEventListener('upcatch:connection-error',error)
+    return()=>window.removeEventListener('upcatch:connection-error',error)
+  },[showToast])
   const commandLive=useCallback((command:string,args:Record<string,unknown>={})=>{
+    if(busy.current)return Promise.resolve(false)
+    const key=command+':'+(snapshot.current?.meetup?.id??'availability')+':'+JSON.stringify(args)
+    if(confirmedAction.current===key){void refreshLive().catch(()=>undefined);return Promise.resolve(false)}
+    if(uncertainAction.current){void refreshLive().catch(()=>undefined);showToast('Checking your previous action before trying again.');return Promise.resolve(false)}
+    busy.current=true
+    liveRead.current.cancel()
     const pending=liveCommands.current.then(async()=>{
-      busy.current=true
       ++snapshotVersion.current
       try{
         const client=createClient()
@@ -654,13 +680,15 @@ function useUpCatchState(initial?: LiveBootstrap) {
               ? await client.rpc('rate_meetup',{p_meetup:args.p_meetup,p_rating:args.p_rating})
               : await client.rpc('meetup_command',{p_command:command,...args})
         if(error){
+          uncertainAction.current=error.code!=='P0001'
           showToast(error.code==='P0001'?error.message:'Could not save this action. Please try again.')
-          await refreshLive().catch(()=>undefined)
+          void refreshLive().catch(()=>undefined)
           return false
         }
-        await refreshLive().catch(()=>showToast('Your action was saved. Reconnecting to the latest meetup status.'))
+        confirmedAction.current=key
+        void refreshLive().catch(()=>showToast('Your action was saved. Reconnecting to the latest meetup status.'))
         return true
-      }catch{showToast('Connection lost. Please try again.');return false}
+      }catch{uncertainAction.current=true;void refreshLive().catch(()=>undefined);showToast('Connection lost. Checking whether your action was saved.');return false}
       finally{busy.current=false}
     })
     liveCommands.current=pending
@@ -728,11 +756,11 @@ function useUpCatchState(initial?: LiveBootstrap) {
         const {error}=await createClient().rpc('cancel_scheduled_plan',{p_post:postId})
         if(error){showToast(error.code==='P0001'?error.message:'Could not cancel this invite. Please retry.');return}
         setScheduledPlan(null)
-        await refreshLive()
+        void refreshLive().catch(()=>undefined)
         showToast('Scheduled invite cancelled.')
       })()
     },
-    publish(){if(locationStatus!=='granted'){setLocationPrompt(true);return}if(busy.current)return;busy.current=true;void (async()=>{try{const {error}=await createClient().rpc('publish_availability',{p_intent:draft.intent,p_duration:draft.durationMin,p_window:draft.windowMin,p_radius:draft.radiusKm,p_note:draft.note,p_preferences:draft.prefs});if(error){showToast(error.code==='P0001'?error.message:'Unable to go online. Please retry.');return}setCreateStep(0);setTab('map');await refreshLive()}finally{busy.current=false}})()},
+    publish(){if(locationStatus!=='granted'){setLocationPrompt(true);return}if(busy.current)return;busy.current=true;void (async()=>{try{const {error}=await createClient().rpc('publish_availability',{p_intent:draft.intent,p_duration:draft.durationMin,p_window:draft.windowMin,p_radius:draft.radiusKm,p_note:draft.note,p_preferences:draft.prefs});if(error){showToast(error.code==='P0001'?error.message:'Unable to go online. Please retry.');return}setCreateStep(0);setTab('map');void refreshLive().catch(()=>undefined)}finally{busy.current=false}})()},
     passOffer(){void commandLive('pass')},
     acceptOffer(){void commandLive('accept')},
     acceptRequest(){void commandLive('accept')},
@@ -744,16 +772,38 @@ function useUpCatchState(initial?: LiveBootstrap) {
     reportMeetup(reason:string,block=false){
       if(busy.current)return
       busy.current=true
-      void (async()=>{try{const {error}=await createClient().rpc('report_current_meetup',{p_reason:reason,p_block:block});if(error){showToast('Report could not be saved. Please try again.');return}await refreshLive();showToast(block?'Member blocked and meetup cancelled.':'Report saved for review. Meetup cancelled.')}catch{showToast('Connection lost. Please try again.')}finally{busy.current=false}})()
+      void (async()=>{try{const {error}=await createClient().rpc('report_current_meetup',{p_reason:reason,p_block:block});if(error){showToast('Report could not be saved. Please try again.');return}void refreshLive().catch(()=>undefined);showToast(block?'Member blocked and meetup cancelled.':'Report saved for review. Meetup cancelled.')}catch{showToast('Connection lost. Please try again.')}finally{busy.current=false}})()
     },
     submitFeedback(rating:number|null,met:boolean|null,noShow=false){const pending=snapshot.current?.feedback_pending;if(!pending){showToast('Feedback is no longer pending.');return}void commandLive('feedback',{p_meetup:pending.id,p_rating:rating,p_met:met,p_no_show:noShow}).then(saved=>{if(saved)showToast('Thanks for your feedback.')})},
     submitRating(rating:number){if(rating===0){previousMatch.current=null;setMeetup(null);setPhase('idle');return}const id=previousMatch.current?.person.id;if(!id){showToast('Reload your meetup before rating.');return}void commandLive('rate',{p_meetup:id,p_rating:rating}).then(saved=>{if(saved)showToast('Thanks! Your rating was saved.')})},
-    sendMessage(text:string){void createClient().rpc('send_meetup_message',{p_text:text}).then(async({error})=>{if(error){showToast(error.code==='P0001'?error.message:'Message could not be sent.');return}void fetch('/api/notifications',{method:'POST'}).catch(()=>undefined);await refreshLive()})},
-    sendScheduledMessage(text:string,postId?:string){const id=postId??scheduledPlan?.post_id;if(!id){showToast('This chat is no longer available.');return}void createClient().rpc('send_scheduled_message',{p_post:id,p_text:text}).then(async({error})=>{if(error){showToast(error.code==='P0001'?error.message:'Message could not be sent.');return}void fetch('/api/notifications',{method:'POST'}).catch(()=>undefined);await refreshLive()})},
+    async sendMessage(text:string){
+      const id=snapshot.current?.meetup?.id
+      if(!id)return false
+      const client=createClient()
+      let reason=''
+      const result=await deliverMessage(initial.memberId,'live:'+id,text,Math.max(0,...messages.map(m=>m.id)),()=>client.rpc('send_meetup_message',{p_text:text}),async()=>{
+        await refreshLive()
+        if(snapshot.current?.meetup?.id!==id)throw Error('Conversation changed')
+        return (snapshot.current?.messages??[]).map(m=>({id:m.id,body:m.text,sender_is_me:m.from==='me'}))
+      },message=>{reason=message})
+      if(result!=='saved'){showToast(reason||(result==='retry'?'Previous send checked. Tap Send again to retry.':result==='uncertain'?'Checking delivery. Reconnect before retrying this message.':'Message could not be sent. Please retry.'));return false}
+      void fetch('/api/notifications',{method:'POST'}).catch(()=>undefined);void refreshLive().catch(()=>undefined);return true
+    },
+    async sendScheduledMessage(text:string,postId?:string){
+      const id=postId??scheduledPlan?.post_id
+      if(!id){showToast('This chat is no longer available.');return false}
+      const client=createClient()
+      let reason=''
+      const result=await deliverMessage(initial.memberId,'scheduled:'+id,text,Math.max(0,...(scheduledMessageMap[id]??[]).map(m=>m.id)),()=>client.rpc('send_scheduled_message',{p_post:id,p_text:text}),async()=>{
+        const {data,error}=await client.rpc('list_scheduled_messages',{p_post:id});if(error)throw error;return data??[]
+      },message=>{reason=message})
+      if(result!=='saved'){showToast(reason||(result==='retry'?'Previous send checked. Tap Send again to retry.':'Message not confirmed. Reconnect and check before retrying.'));return false}
+      void fetch('/api/notifications',{method:'POST'}).catch(()=>undefined);window.dispatchEvent(new Event('upcatch:messages-updated'));return true
+    },
     joinOpen(){showToast('Go online to find your next meetup.')},
     joinFriend(){if(locationStatus!=='granted'){setLocationPrompt(true);return}void commandLive('search',{p_audience:'friends'}).then(saved=>{if(saved)void commandLive('live',{p_venue:null,p_intent:freeForMin===30?'coffee':freeForMin===60?'lunch':'drink',p_duration:freeForMin})})},
     addFriend(person:Person){showToast('Scan their QR code to send a friend request.')},
-    refreshFriends:refreshLive,
+    refreshFriends:async()=>{await Promise.all([refreshLive(),refreshScheduled()])},
     removeFriend(id:string){void createClient().rpc('remove_friend',{p_user:id}).then(({error})=>{if(error)showToast('Unable to remove friend.');else void refreshLive()})},
     openFriendRequests(){haptic('select');setFriendsSheet({mode:'show',target:makePerson(user.name,'my-code'),focusRequests:true})},
     openFriends(mode:'show'|'scan',target?:Person){haptic('select');setFriendsSheet({mode,target:target??makePerson(user.name,'my-code')})},

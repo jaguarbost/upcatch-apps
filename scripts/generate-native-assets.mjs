@@ -9,6 +9,7 @@ const smile = `<circle cx="18" cy="22" r="5" fill="white"/><circle cx="46" cy="2
 const monochrome = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">${smile}</svg>`
 const mark = await readFile(join(root, 'public', 'upcatch-mark.svg'))
 const launcherIcon = await readFile(join(root, 'appIcon.png'))
+await sharp(launcherIcon).resize(192,192).webp({quality:85}).toFile(join(root,'public','native-app-icon.webp'))
 const png = (svg, size) => sharp(Buffer.from(svg)).resize(size, size).png().toBuffer()
 const ios = join(root, 'ios', 'App', 'App', 'Assets.xcassets')
 if (!splashOnly) await writeFile(join(ios, 'AppIcon.appiconset', 'AppIcon-512@2x.png'),
@@ -27,7 +28,7 @@ const taglineSize = await sharp(tagline).metadata()
 const plaque = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1032" height="250"><rect width="1032" height="250" rx="64" fill="white"/></svg>')
 const splash = await sharp({ create: { width: 2732, height: 2732, channels: 4, background: live } })
   .composite([
-    { input: await sharp(mark).resize(620, 620).png().toBuffer(), left: 1056, top: 780 },
+    { input: await sharp(launcherIcon).resize(620, 620).png().toBuffer(), left: 1056, top: 780 },
     { input: plaque, left: 850, top: 1500 },
     { input: wordmark, left: Math.round((2732-wordmarkSize.width)/2), top: 1500+Math.round((250-wordmarkSize.height)/2) },
     { input: tagline, left: Math.round((2732-taglineSize.width)/2), top: 1820 },

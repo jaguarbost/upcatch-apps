@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core'
 import { KeychainAccess, SecureStorage } from '@aparajita/capacitor-secure-storage'
 import { createClient } from '@supabase/supabase-js'
 import { ACTIVE_MEMBER_KEY, INSTALL_MARKER_KEY, NATIVE_SESSION_KEY } from './storage-keys'
+import { nativeNetworkFetch } from '../network-work'
 
 const STORAGE_PREFIX = 'upcatch_auth_'
 
@@ -38,6 +39,7 @@ export async function createNativeAuthClient(
   }
 
   return createClient(url.origin, publishableKey, {
+    global: { fetch: nativeNetworkFetch },
     auth: {
       storageKey: NATIVE_SESSION_KEY,
       storage: {

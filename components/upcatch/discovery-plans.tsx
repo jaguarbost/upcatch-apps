@@ -5,6 +5,7 @@ import { CalendarDays, MessageCircle } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { discoveryCover, type DiscoveryEvent } from '@/lib/discovery-events'
 import { useUpCatch } from './app-provider'
+import { pollReads, readWithSignal } from '@/lib/network-work'
 
 type EventPlan = { id: string; event_id: string; friend_id: string; friend_name: string; status: 'pending' | 'accepted'; sender_is_me: boolean; event_data: DiscoveryEvent }
 
@@ -15,23 +16,17 @@ export function DiscoveryPlans({ friendId, onCount }: { friendId?: string; onCou
   const [error, setError] = useState('')
   useEffect(() => {
     if (!state.live) return
-    let active = true
-    const load = async () => {
-      try {
-        const { data, error } = await createClient().rpc('my_discovery_plans', { p_friend: friendId ?? null })
-        if (!active || error) return
+    const loop=pollReads(async signal=>{
+        const { data, error } = await readWithSignal(createClient().rpc('my_discovery_plans', { p_friend: friendId ?? null }),signal)
+        if (signal.aborted)return
+        if(error)throw error
         const next = ((data ?? []) as EventPlan[]).filter(plan => friendId || plan.status === 'accepted')
         setPlans(next); onCount?.(next.length)
-      } catch { /* Preserve the last known plans during reconnects. */ }
-    }
-    void load()
-    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void load() }, 10000)
-    const refresh = () => { if (document.visibilityState === 'visible') void load() }
-    window.addEventListener('upcatch:native-resume', refresh)
+    },10000)
+    const refresh = () => loop.wake()
     window.addEventListener('upcatch:discovery-plans-updated', refresh)
     return () => {
-      active = false; window.clearInterval(timer)
-      window.removeEventListener('upcatch:native-resume', refresh)
+      loop.stop()
       window.removeEventListener('upcatch:discovery-plans-updated', refresh)
     }
   }, [state.live, friendId, onCount])

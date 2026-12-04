@@ -1,8 +1,6 @@
-import { StrictMode, useCallback, useEffect, useRef, useState } from 'react'
+import { StrictMode, Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AccountShell } from '@/components/account/shell'
-import { UpCatchApp } from '@/components/upcatch/upcatch-app'
-import { LogoMark } from '@/components/upcatch/brand-badge'
 import { PrimaryButton } from '@/components/upcatch/primitives'
 import { createNativeRuntime } from '@/lib/native/runtime'
 import type { NativeAuthReturn } from '@/lib/native/return-links'
@@ -13,11 +11,13 @@ import type { LiveBootstrap } from '@/lib/live-model'
 import { listenForNativePushTaps } from '@/lib/push-client'
 import { App } from '@capacitor/app'
 import { Browser } from '@capacitor/browser'
+import { SplashScreen } from '@capacitor/splash-screen'
+import { deadline, pollReads } from '@/lib/network-work'
 import { nativePublicConfig } from './config'
 import { installNativeApiBridge, installPrivateImageBridge } from './api-bridge'
 import { setNativeSupabaseClient } from './supabase-client'
 import { setNativeRuntime } from './runtime-store'
-import { loadNativeMember } from './load-member'
+import { loadNativeMember, invalidateNativeMember } from './load-member'
 import {
   AcceptTermsScreen, CheckEmailScreen, ConfirmScreen, ForgotScreen, LoginScreen,
   PrivacyRequestsScreen, PrivacyScreen, ResetScreen, SignUpScreen,
@@ -27,6 +27,7 @@ import './styles.css'
 
 type Runtime = Awaited<ReturnType<typeof createNativeRuntime>>
 type Confirmation = Extract<NativeAuthReturn, { kind: 'confirmation' }>
+const UpCatchApp=lazy(()=>import('@/components/upcatch/upcatch-app').then(module=>({default:module.UpCatchApp})))
 
 function navigate(path: string, replace = false) {
   if (window.location.pathname + window.location.search + window.location.hash === path) return
@@ -39,7 +40,7 @@ function StartupScreen() {
   return <div className="native-login-background">
     <main className="grid min-h-dvh place-items-center" role="status" aria-live="polite">
       <div className="flex flex-col items-center gap-4">
-        <LogoMark size={96} />
+        <img src="/native-app-icon.webp" alt="" width={96} height={96} className="size-24 rounded-3xl" />
         <span className="rounded-2xl bg-white px-5 py-2 font-display text-4xl font-extrabold tracking-tight" aria-label="UpCatch">
           <span className="text-live">Up</span><span className="text-primary">Catch</span><span className="text-[#0e1726]">.</span>
         </span>
@@ -50,7 +51,7 @@ function StartupScreen() {
   </div>
 }
 
-function NativeClient() {
+export function NativeClient() {
   const [path, setPath] = useState(window.location.pathname)
   const [runtime, setRuntime] = useState<Runtime | null>(null)
   const [bootstrap, setBootstrap] = useState<LiveBootstrap | null>(null)
@@ -59,9 +60,17 @@ function NativeClient() {
   const [restoreFailed, setRestoreFailed] = useState(false)
   const [startupChecked, setStartupChecked] = useState(false)
   const [epoch, setEpoch] = useState(0)
+  const [attempt, setAttempt] = useState(0)
   const renderedMember = useRef<string | null>(null)
   const pendingAppPath = useRef<string | null>(null)
   const memberLoad = useRef(0)
+
+  useEffect(() => {
+    // The first rendered frame is local. Network/auth checks must not hold the
+    // OS splash; auto-hide is also configured as a fallback.
+    const frame = requestAnimationFrame(() => { void SplashScreen.hide({ fadeOutDuration: 100 }).catch(() => undefined) })
+    return () => cancelAnimationFrame(frame)
+  }, [])
 
   useEffect(() => {
     const update = () => setPath(window.location.pathname)
@@ -81,20 +90,29 @@ function NativeClient() {
     const initial = result.initial
     setNotice('')
     setRestoreFailed(false)
-    setBootstrap(initial)
+    setBootstrap(previous => previous && JSON.stringify(previous) === JSON.stringify(initial) ? previous : initial)
     if (renderedMember.current !== initial.memberId) {
       renderedMember.current = initial.memberId
       setEpoch(value => value + 1)
     }
-    const destination = initial.completed ? pendingAppPath.current ?? '/app' : '/onboarding'
+    const destination = initial.completed ? pendingAppPath.current ?? (window.location.pathname === '/app' ? window.location.pathname + window.location.search : '/app') : '/onboarding'
     if (initial.completed) pendingAppPath.current = null
     navigate(destination, true)
   }, [])
 
   const showLoadError = useCallback(async (active: Runtime | null, error: unknown) => {
     setNotice(error instanceof Error ? error.message : 'UpCatch could not connect. Please try again.')
-    const hasSession = active ? await active.supabase.auth.getSession()
-      .then(result => Boolean(result.data.session)).catch(() => true) : false
+    const lookup = active ? await deadline(active.supabase.auth.getSession(), 1500).catch(() => null) : null
+    const current=lookup?.error?null:lookup
+    // A temporary outage does not tear down an already verified account UI.
+    // Explicit signout/account-switch callbacks clear renderedMember separately.
+    const status=(error as {status?:number})?.status
+    if (status!==401 && status!==403 && renderedMember.current && (!current || current.data.session?.user.id === renderedMember.current)) {
+      setRestoreFailed(false)
+      window.dispatchEvent(new Event('upcatch:connection-error'))
+      return
+    }
+    const hasSession = current ? Boolean(current.data.session) : Boolean(active)
     if (!hasSession) { renderedMember.current = null; setBootstrap(null) }
     setRestoreFailed(hasSession)
     navigate(hasSession ? '/auth/reconnect' : '/auth/login', true)
@@ -102,6 +120,12 @@ function NativeClient() {
 
   useEffect(() => {
     let mounted = true
+    setStartupChecked(false)
+    const startupTimer = setTimeout(() => {
+      if (!mounted) return
+      setNotice('UpCatch is taking longer to connect. Check your connection and try again.')
+      setRestoreFailed(true); setStartupChecked(true)
+    }, 20000)
     let releaseApi: () => void = () => undefined
     let releaseImages: () => void = () => undefined
     let releaseLinks: () => Promise<void> = () => Promise.resolve()
@@ -114,11 +138,11 @@ function NativeClient() {
     }
     void (async () => {
       try {
-        const current = await createNativeRuntime(nativePublicConfig, () => {
+        const current = await deadline(createNativeRuntime(nativePublicConfig, () => {
           releaseImages()
           if (active) releaseImages = installPrivateImageBridge(active.api)
           if (mounted) { renderedMember.current = null; setBootstrap(null); setEpoch(value => value + 1) }
-        })
+        }), 10000)
         active = current
         if (!mounted) return
         setNativeRuntime(current)
@@ -126,8 +150,10 @@ function NativeClient() {
         setRuntime(current)
         releaseApi = installNativeApiBridge(current.api)
         releaseImages = installPrivateImageBridge(current.api)
+        void (async () => {
         releaseLinks = await current.authFlow.listen(async result => {
           if (!mounted) return
+          ++memberLoad.current
           await Browser.close().catch(() => undefined)
           if (result.kind === 'error') {
             setNotice(result.recovery ? 'That reset link has expired or was already used. Request a new link.' : 'Sign-in was not completed. Please try again.')
@@ -136,6 +162,7 @@ function NativeClient() {
           }
           if (result.kind === 'confirmation') { setPendingConfirmation(result); navigate('/auth/confirm'); return }
           const completed = await current.authFlow.finishCode(result)
+          invalidateNativeMember(current)
           if (completed.kind === 'needs-terms') navigate('/auth/accept-terms')
           else if (completed.path === '/auth/reset-password') navigate(completed.path)
           else await loadMember(current)
@@ -143,6 +170,8 @@ function NativeClient() {
           if (!mounted) return
           void showLoadError(current, error)
         })
+        if (!mounted) void releaseLinks()
+        })().catch(() => undefined)
         const openAppLink = (raw: string) => {
           const destination = parseUpCatchAppLink(raw)
           if (!destination || !mounted) return
@@ -159,23 +188,29 @@ function NativeClient() {
             setEpoch(value => value + 1)
           }
         }
+        void (async () => {
         const appLinkListener = await App.addListener('appUrlOpen', event => openAppLink(event.url))
+        if (!mounted) { void appLinkListener.remove(); return }
         releaseAppLinks = () => appLinkListener.remove()
         const launchLink = await App.getLaunchUrl()
         if (launchLink?.url) openAppLink(launchLink.url)
+        })().catch(() => undefined)
         const reload = () => refresh(current)
         window.addEventListener('upcatch:native-reload', reload)
         window.addEventListener('upcatch:native-signout', reload)
-        const resume = await App.addListener('appStateChange', event => {
-          if (event.isActive) window.dispatchEvent(new Event('upcatch:appearance-resume'))
-          if (event.isActive) window.dispatchEvent(new Event('upcatch:native-resume'))
-          if (event.isActive && ['/app', '/onboarding'].includes(window.location.pathname)) refresh(current)
-        })
+        window.addEventListener('online', reload)
+        let removeResume = () => Promise.resolve()
         releaseResume = async () => {
           window.removeEventListener('upcatch:native-reload', reload)
           window.removeEventListener('upcatch:native-signout', reload)
-          await resume.remove()
+          window.removeEventListener('online', reload)
+          await removeResume()
         }
+        void App.addListener('appStateChange', event => {
+          if (event.isActive) window.dispatchEvent(new Event('upcatch:appearance-resume'))
+          if (event.isActive) window.dispatchEvent(new Event('upcatch:native-resume'))
+          if (event.isActive && ['/app', '/onboarding', '/auth/reconnect'].includes(window.location.pathname)) refresh(current)
+        }).then(resume => { if (!mounted) void resume.remove(); else removeResume = () => resume.remove() }).catch(() => undefined)
         // A stalled notification SDK must not hold up account restoration.
         void listenForNativePushTaps((route, chat, post, peer) => {
           const link = nativePushLink(route, chat, post, peer)
@@ -193,18 +228,27 @@ function NativeClient() {
           await showLoadError(active, error)
         }
       } finally {
+        clearTimeout(startupTimer)
         if (mounted) setStartupChecked(true)
       }
     })()
     return () => {
       mounted = false
+      clearTimeout(startupTimer)
       releasePush(); void releaseResume(); void releaseAppLinks(); void releaseLinks(); releaseImages(); releaseApi()
       setNativeRuntime(null); setNativeSupabaseClient(null)
     }
-  }, [loadMember, showLoadError])
+  }, [loadMember, showLoadError, attempt])
+
+  useEffect(()=>{
+    if(!runtime||!restoreFailed||bootstrap)return
+    let loop:ReturnType<typeof pollReads>|undefined
+    const timer=setTimeout(()=>{loop=pollReads(async()=>{await loadMember(runtime)},10000)},5000)
+    return()=>{clearTimeout(timer);loop?.stop()}
+  },[runtime,restoreFailed,bootstrap,loadMember])
 
   if (!startupChecked) return <StartupScreen />
-  if (!runtime) return <AccountShell title="UpCatch" description="Your account is getting ready.">{notice && <p role="status" className="rounded-xl bg-card p-4 text-sm">{notice}</p>}</AccountShell>
+  if (!runtime) return <AccountShell title="UpCatch" description="Your account is getting ready.">{notice && <p role="status" className="rounded-xl bg-card p-4 text-sm">{notice}</p>}<PrimaryButton onClick={() => setAttempt(value => value + 1)} className="w-full">Try again</PrimaryButton></AccountShell>
   const ready = () => loadMember(runtime).catch(async error => { await showLoadError(runtime, error); throw error })
   if (restoreFailed) return <AccountShell title="You're signed in" description="UpCatch couldn't load your account yet.">
     <p role="status" className="rounded-xl bg-primary/10 p-3 text-sm">{notice}</p>
@@ -219,7 +263,7 @@ function NativeClient() {
   if (path === '/auth/accept-terms') return <AcceptTermsScreen runtime={runtime} ready={ready} />
   if (path === '/privacy' || path === '/terms') return <PrivacyScreen path={path} />
   if (path === '/privacy/requests' && bootstrap) return <PrivacyRequestsScreen />
-  if (bootstrap) return <UpCatchApp key={`${bootstrap.memberId}:${epoch}`} initial={bootstrap} />
+  if (bootstrap) return <Suspense fallback={<StartupScreen />}><UpCatchApp key={`${bootstrap.memberId}:${epoch}`} initial={bootstrap} /></Suspense>
   return <LoginScreen runtime={runtime} navigate={navigate} ready={ready} notice={notice} />
 }
 

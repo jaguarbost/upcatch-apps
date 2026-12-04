@@ -1,4 +1,6 @@
 import { MobileApi, MobileApiError } from '@/lib/native/api-client'
+import { deadline } from '@/lib/network-work'
+import { ImageRequests } from '@/lib/image-requests'
 
 // The approved components call the existing web route names. Resolve those
 // names through the bearer-authenticated mobile API without changing screens.
@@ -25,7 +27,7 @@ export function installNativeApiBridge(api: MobileApi) {
       return Response.json(data, { headers: { 'Cache-Control': 'no-store' } })
     } catch (error) {
       return Response.json({ error: error instanceof Error ? error.message : 'Request failed.' }, {
-        status: error instanceof MobileApiError ? error.status : 503,
+        status: error instanceof MobileApiError && error.status >= 400 ? error.status : 503,
       })
     }
   }
@@ -33,6 +35,14 @@ export function installNativeApiBridge(api: MobileApi) {
 }
 
 export function installPrivateImageBridge(api: MobileApi) {
+  let active=true
+  const images=new ImageRequests<Blob>(source=>{
+    const url=new URL(source,window.location.origin)
+    return deadline(url.pathname.endsWith('/member-photo')
+      ? api.memberPhoto(url.searchParams.get('meetup') || '')
+      : url.pathname.endsWith('/wall-photo') ? api.wallPhoto(url.searchParams.get('post') || '')
+      : api.friendPhoto(url.searchParams.get('id') || '',url.searchParams.get('token') || undefined))
+  })
   const objectUrls = new Map<HTMLImageElement, string>()
   const inFlight = new WeakMap<HTMLImageElement, string>()
   const release = (img: HTMLImageElement) => {
@@ -45,27 +55,26 @@ export function installPrivateImageBridge(api: MobileApi) {
     if (!source.startsWith('/api/member-photo?') && !source.startsWith('/api/friend-photo?') && !source.startsWith('/api/wall-photo?')) return
     if (inFlight.get(img) === source) return
     inFlight.set(img, source)
-    const url = new URL(source, window.location.origin)
-    const photo = url.pathname.endsWith('/member-photo')
-      ? api.memberPhoto(url.searchParams.get('meetup') || '')
-      : url.pathname.endsWith('/wall-photo')
-        ? api.wallPhoto(url.searchParams.get('post') || '')
-        : api.friendPhoto(url.searchParams.get('id') || '', url.searchParams.get('token') || undefined)
+    const photo=images.get(source)
     void photo.then(blob => {
       inFlight.delete(img)
-      if (!img.isConnected || img.getAttribute('src') !== source) return
+      if (!active || !img.isConnected || img.getAttribute('src') !== source) return
       release(img)
       const objectUrl = URL.createObjectURL(blob)
       objectUrls.set(img, objectUrl)
       img.src = objectUrl
     }).catch(() => {
       inFlight.delete(img)
-      if (img.isConnected && img.getAttribute('src') === source) img.src = '/placeholder-user.jpg'
+      if (active && img.isConnected && img.getAttribute('src') === source) img.src = '/placeholder-user.jpg'
     })
   }
+  const visible=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(entries=>{
+    for(const entry of entries)if(entry.isIntersecting)update(entry.target as HTMLImageElement)
+  },{rootMargin:'150px'})
+  const prepare=(img:HTMLImageElement)=>{if(visible){visible.unobserve(img);visible.observe(img)}else update(img)}
   const scan = (node: Node) => {
-    if (node instanceof HTMLImageElement) update(node)
-    if (node instanceof Element) node.querySelectorAll('img').forEach(update)
+    if (node instanceof HTMLImageElement) prepare(node)
+    if (node instanceof Element) node.querySelectorAll('img').forEach(prepare)
   }
   scan(document.body)
   const observer = new MutationObserver(records => {
@@ -73,11 +82,11 @@ export function installPrivateImageBridge(api: MobileApi) {
       if (record.type === 'attributes') scan(record.target)
       for (const node of record.addedNodes) scan(node)
       for (const node of record.removedNodes) {
-        if (node instanceof HTMLImageElement) release(node)
-        if (node instanceof Element) node.querySelectorAll('img').forEach(release)
+        if (node instanceof HTMLImageElement) {visible?.unobserve(node);release(node)}
+        if (node instanceof Element) node.querySelectorAll('img').forEach(img=>{visible?.unobserve(img);release(img)})
       }
     }
   })
   observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] })
-  return () => { observer.disconnect(); for (const image of objectUrls.keys()) release(image) }
+  return () => { active=false;images.clear();visible?.disconnect();observer.disconnect();for (const image of objectUrls.keys()) release(image) }
 }

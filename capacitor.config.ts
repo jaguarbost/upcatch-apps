@@ -14,6 +14,7 @@ const config: CapacitorConfig = {
   appId: 'uk.co.upcatch.app',
   appName: 'UpCatch',
   webDir: 'capacitor-web',
+  plugins: { SplashScreen: { launchAutoHide: true, launchShowDuration: 500, launchFadeOutDuration: 100 } },
   ios: { handleApplicationNotifications: false },
   server: developmentUrl ? { url: developmentUrl, appStartPath: '/start', cleartext: developmentUrl.startsWith('http://') } : undefined,
 }

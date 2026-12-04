@@ -15,16 +15,17 @@ export const state={live:{memberId:'me',cityId:'home',cityName:'London',timezone
 export const actions={showToast(message){window.__toast=message},setTab(tab){window.__tab=tab},openCreate(){},openFriendChat(){}};
 export function useUpCatch(){return {state,actions}};
 export function createClient(){return {
-rpc:async(name,args)=>{(window.__calls??=[]).push({name,args});return {data:name==='list_discovery_cities'?[{id:'home',name:'London',timezone:'Europe/London'},{id:'other',name:'Manchester',timezone:'Europe/London'}]:name==='list_discovery_friends'?[{id:'friend-a',name:'Sam',invited:false}]:name==='list_discovery_city_events'?[{...event,title:'Manchester live music'}]:[]}},
-from(table){const q={select(){return q},eq(){return q},gte(){return q},order(){return q},is(){return Promise.resolve({count:0})},limit(){return Promise.resolve({data:table==='discovery_events'?[event,{...event,id:'22222222-2222-4222-8222-222222222222',title:'Food with friends',category:'Food & drink',starts_at:'2099-01-02T19:00:00Z'}]:[]})}};return q}
+rpc:async(name,args)=>{(window.__calls??=[]).push({name,args});if(name==='list_scheduled_posts'){if(window.__readFails)return {error:{message:'Simulated offline'}};return new Promise(resolve=>{window.__releasePlans=()=>resolve({data:[]})})}return {data:name==='list_discovery_cities'?[{id:'home',name:'London',timezone:'Europe/London'},{id:'other',name:'Manchester',timezone:'Europe/London'}]:name==='list_discovery_friends'?[{id:'friend-a',name:'Sam',invited:false}]:name==='list_discovery_city_events'?[{...event,title:'Manchester live music'}]:[]}},
+from(table){const q={select(){return q},eq(){return q},gte(){return q},order(){return q},is(){return Promise.resolve({count:0})},limit(){return Promise.resolve(window.__readFails?{error:{message:'Simulated offline'}}:{data:table==='discovery_events'?[event,{...event,id:'22222222-2222-4222-8222-222222222222',title:'Food with friends',category:'Food & drink',starts_at:'2099-01-02T19:00:00Z'}]:[]})}};return q}
 }}`
 const root = process.cwd().replaceAll('\\', '/')
 const entry = `import React from 'react';import {createRoot} from 'react-dom/client';import '/native-client/styles.css';import '/native-client/fonts.css';import {AppearanceProvider} from '/components/upcatch/appearance-provider.tsx';import {EventDiscoveryScreen} from '/components/upcatch/event-discovery-screen.tsx';createRoot(document.getElementById('root')).render(<AppearanceProvider><EventDiscoveryScreen/></AppearanceProvider>)`
 const server = await createServer({
   configFile: false, root, publicDir: 'public',
   esbuild: { jsx: 'automatic' },
+  optimizeDeps: { entries: [], noDiscovery: true, include: ['react','react-dom/client','react/jsx-runtime','react/jsx-dev-runtime','lucide-react','@capacitor/core','@capacitor/browser','clsx','tailwind-merge'] },
   resolve: { alias: [{ find: /^@\//, replacement: root + '/' }] },
-  server: { host: '127.0.0.1', port: 5189, strictPort: true },
+  server: { host: '127.0.0.1', port: 5189, strictPort: true, watch:{ignored:['**/capacitor-web/**','**/.next/**','**/.worktrees/**','**/.pnpm-store/**','**/.native-browser-artifacts/**','**/android/**','**/ios/**']} },
   plugins: [{
     name: 'local-discovery-fixture', enforce: 'pre',
     resolveId(source) {
@@ -54,10 +55,20 @@ try {
     const page = await context.newPage()
     lastPage = page
     page.setDefaultTimeout(12000)
+    page.setDefaultNavigationTimeout(60000)
     page.on('pageerror', error => console.error('Browser error: ' + error.message))
-    await page.goto('http://127.0.0.1:5189/')
+    await page.goto('http://127.0.0.1:5189/',{waitUntil:'domcontentloaded'})
+    // Allow the development server to finish cold dependency optimisation.
+    await page.waitForFunction(()=>window.__calls?.length>0,{},{timeout:60000})
     const active = () => page.locator('[data-slot="0"]')
     await active().getByRole('heading', { name: 'A night of live music' }).waitFor()
+    assert.ok(await page.evaluate(()=>typeof window.__releasePlans==='function'),'Cards render before the stalled member-plan request finishes')
+    await page.evaluate(()=>{window.__releasePlans();window.__readFails=true;window.dispatchEvent(new Event('online'))})
+    await page.getByText('Member plans could not be loaded. Please refresh to try again.').waitFor()
+    await active().getByRole('heading',{name:'A night of live music'}).waitFor()
+    await page.evaluate(()=>{window.__readFails=false;window.dispatchEvent(new Event('online'))})
+    await page.getByText('Member plans could not be loaded. Please refresh to try again.').waitFor({state:'hidden'})
+    await page.evaluate(()=>window.__releasePlans())
     const initial = await page.locator('[aria-label="Swipe-up event feed"]').getAttribute('data-active-event')
     await page.getByRole('button', { name: 'Next event', exact: true }).click()
     await page.waitForFunction(id => document.querySelector('[aria-label="Swipe-up event feed"]').dataset.activeEvent !== id, initial)
@@ -78,7 +89,7 @@ try {
     await page.emulateMedia({ colorScheme: 'dark' })
     await page.waitForFunction(() => document.querySelector('.dark'))
     await page.screenshot({ path: '.native-browser-artifacts/discover-' + viewport.width + '-dark.png' })
-    console.log('PASS Discover filter, pagination, invitation and dark appearance at ' + viewport.width)
+    console.log('PASS Progressive Discover, retained cards during outage/recovery, filters, pagination, invitations and dark appearance at ' + viewport.width)
     await context.close()
   }
 } catch (error) {

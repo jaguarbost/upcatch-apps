@@ -163,8 +163,14 @@ test('mobile API discards an in-flight response after account switching', async 
 test('mobile API reports failed refresh as sign-in required', async () => {
   const auth = {
     getSession: async () => ({ data: { session: session('member-a', 'expired') }, error: null }),
-    refreshSession: async () => ({ data: { session: null }, error: Error('expired') }),
+    refreshSession: async () => ({ data: { session: null }, error: Object.assign(Error('expired'),{status:400}) }),
   }
   const client = new api.MobileApi('https://api.example', auth, async () => Response.json({ error: 'Sign in' }, { status: 401 }))
   await assert.rejects(client.bootstrap(), error => error instanceof api.MobileApiError && error.status === 401)
+})
+
+test('temporary auth refresh failure is 503, retaining the valid session instead of reporting signout',async()=>{
+  const auth={getSession:async()=>({data:{session:session('member-a','token-a')},error:null}),refreshSession:async()=>({data:{session:null},error:{status:503}})}
+  const client=new api.MobileApi('https://api.example',auth,async()=>Response.json({error:'Expired token'},{status:401}))
+  await assert.rejects(client.bootstrap(),error=>error.status===503)
 })

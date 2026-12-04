@@ -101,8 +101,8 @@ export function ScheduledWall({ enabled }: { enabled: boolean }) {
       if (saveError) throw saveError
       setNotice(accept ? 'Request accepted.' : 'Request declined.')
       if (accept) void fetch('/api/notifications', { method: 'POST' }).catch(() => undefined)
-      await loadPage(null, true, filter)
-      if (accept) await actions.refreshFriends()
+      void loadPage(null, true, filter).catch(()=>undefined)
+      if (accept) void actions.refreshFriends().catch(()=>undefined)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not respond to this request.')
     } finally {
@@ -120,7 +120,7 @@ export function ScheduledWall({ enabled }: { enabled: boolean }) {
       setPosts((current) => current.filter((post) => post.post_id !== postId))
       setConfirmCancel(null)
       setNotice(matched ? 'Meetup cancelled for both of you.' : 'Your invite was removed from Events.')
-      if(matched)await actions.refreshFriends()
+      if(matched)void actions.refreshFriends().catch(()=>undefined)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not remove your post.')
     } finally {

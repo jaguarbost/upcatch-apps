@@ -38,6 +38,9 @@ importers:
       '@capacitor/share':
         specifier: ^8.0.3
         version: 8.0.3(@capacitor/core@8.6.0)
+      '@capacitor/splash-screen':
+        specifier: 8.0.0
+        version: 8.0.0(@capacitor/core@8.6.0)
       '@onesignal/capacitor-plugin':
         specifier: ^1.2.0
         version: 1.2.0(@capacitor/core@8.6.0)
@@ -351,6 +354,11 @@ packages:
 
   '@capacitor/share@8.0.3':
     resolution: {integrity: sha512-gnvZBV1NPu2B8vd1UKncR56G15ueHd0aZLqgDov++t3SmTBG9Q0VrAZ1VnHn5stxlmglVaTb4RwopMgbpLzroA==}
+    peerDependencies:
+      '@capacitor/core': '>=8.0.0'
+
+  '@capacitor/splash-screen@8.0.0':
+    resolution: {integrity: sha512-zkFdUSd6C6gd3s3bIEgtO3DVjfwpaX5mmWU9er8xYTg47zr2toEkGtfyE6CPhhErG09fl4rCqrK5DfnGrXLh9w==}
     peerDependencies:
       '@capacitor/core': '>=8.0.0'
 
@@ -3024,6 +3032,10 @@ snapshots:
       '@capacitor/core': 8.6.0
 
   '@capacitor/share@8.0.3(@capacitor/core@8.6.0)':
+    dependencies:
+      '@capacitor/core': 8.6.0
+
+  '@capacitor/splash-screen@8.0.0(@capacitor/core@8.6.0)':
     dependencies:
       '@capacitor/core': 8.6.0
 

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import ts from 'typescript'
+import { networkWork } from './client-test-modules.mjs'
 
 const source = await readFile('lib/native/auth-client.ts', 'utf8')
 const js = ts.transpileModule(source, {
@@ -26,6 +27,7 @@ function fixture(native, installed = true, platform = 'ios') {
   }
   const exports = {}
   new Function('require', 'exports', js)(name => {
+    if (name === '../network-work') return networkWork
     if (name === '@capacitor/core') return { Capacitor: { isNativePlatform: () => native, getPlatform: () => platform } }
     if (name === '@aparajita/capacitor-secure-storage') return { SecureStorage: storage, KeychainAccess: { whenUnlockedThisDeviceOnly: 1 } }
     if (name === '@supabase/supabase-js') return { createClient: (url, key, options) => {

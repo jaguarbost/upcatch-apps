@@ -17,6 +17,7 @@ export function NudgeFriendsScreen() {
   const sentByFriend = new Map(sent.filter(nudge => nudgeTimeLeft(nudge.created_at, now) > 0).map(nudge => [nudge.recipient_id, nudge]))
   const [nearbyIds, setNearbyIds] = useState<Set<string> | null>(null)
   const [busy, setBusy] = useState(false)
+  const sending=useRef(false)
   const [notice, setNotice] = useState('')
   const [helpOpen, setHelpOpen] = useState(false)
   const helpDialog = useRef<HTMLDialogElement>(null)
@@ -46,7 +47,8 @@ export function NudgeFriendsScreen() {
   }, [refresh])
 
   const send = async (recipient: string | null) => {
-    if (!state.live || busy) return
+    if (!state.live || sending.current) return
+    sending.current=true
     setBusy(true); setNotice('')
     try {
       const { data, error } = await createClient().rpc('nudge_friends', { p_recipient: recipient })
@@ -54,16 +56,16 @@ export function NudgeFriendsScreen() {
       const count = Number((data as { sent?: number } | null)?.sent ?? 0)
       setNotice(count ? `Nudged ${count} ${count === 1 ? 'friend' : 'friends'}. Visible for 30 minutes.` : 'Your friends already have a nudge waiting.')
       if (count) {
-        try {
+        void (async()=>{try {
           const response = await fetch('/api/notifications', { method: 'POST' })
           if (!response.ok) throw new Error('Dispatch unavailable')
         } catch {
           setNotice(`Nudged ${count} ${count === 1 ? 'friend' : 'friends'}. Your request is saved, but push dispatch could not be confirmed.`)
-        }
-        await Promise.all([refreshNudges(), refresh()])
+        }})()
+        void Promise.all([refreshNudges(), refresh()]).catch(()=>undefined)
       }
     } catch { setNotice('Connection lost. Please try again.') }
-    finally { setBusy(false) }
+    finally { sending.current=false;setBusy(false) }
   }
 
   const nearbyFriends = Array.from(nearbyIds ?? []).flatMap(id => {

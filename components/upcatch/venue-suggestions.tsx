@@ -4,6 +4,7 @@ import { ChevronDown, MapPin, Navigation, RefreshCw, Store } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { openNativeExternalLink } from '@/lib/native/external-links'
+import { SingleRead, readWithSignal } from '@/lib/network-work'
 import { randomVenueOrder, safeVenueUrl, venueCategory, venueDirections, venueSuggestionsActive, type SuggestedVenue, type VenueContext } from '@/lib/venue-suggestions'
 
 type Props = { meetupId?: string; postId?: string; endsAt: string; collapsible?: boolean; onSuggest: (venue: SuggestedVenue) => void }
@@ -17,21 +18,22 @@ export function VenueSuggestions({meetupId,postId,endsAt,collapsible=false,onSug
   const panelId=useId()
   const version=useRef(0)
   const order=useRef<string[]>([])
-  const load=useCallback(async()=>{
+  const read=useRef(new SingleRead())
+  const load=useCallback(()=>read.current.run(async signal=>{
     const request=++version.current
     if((!meetupId&&!postId)||(meetupId&&postId)||!venueSuggestionsActive(endsAt)){setStatus('hidden');return}
-    setStatus('loading')
+    setStatus(current=>current==='ready'?'ready':'loading')
     try {
       const client=createClient()
-      const {data:contexts,error:contextError}=await client.rpc('my_venue_suggestion_context',{p_meetup:meetupId??null,p_post:postId??null})
-      if(request!==version.current)return
+      const {data:contexts,error:contextError}=await readWithSignal(client.rpc('my_venue_suggestion_context',{p_meetup:meetupId??null,p_post:postId??null}),signal)
+      if(signal.aborted||request!==version.current)return
       if(contextError)throw contextError
       const context=(contexts as VenueContext[]|null)?.[0]
       if(!context){setVenues([]);setStatus('hidden');return}
       const category=venueCategory(context.intent)
       if(!category){setVenues([]);setStatus('hidden');return}
-      const {data,error}=await client.from('admin_venues').select(fields).eq('city_slug',context.city_slug).eq('category',category).eq('is_active',true).order('sort_order').order('name').limit(1000)
-      if(request!==version.current)return
+      const {data,error}=await readWithSignal(client.from('admin_venues').select(fields).eq('city_slug',context.city_slug).eq('category',category).eq('is_active',true).order('sort_order').order('name').limit(1000),signal)
+      if(signal.aborted||request!==version.current)return
       if(error)throw error
       const eligible=((data??[]) as SuggestedVenue[]).filter(venue=>venue.city_slug===context.city_slug&&venue.category===category)
       const shuffled=randomVenueOrder(eligible)
@@ -40,8 +42,8 @@ export function VenueSuggestions({meetupId,postId,endsAt,collapsible=false,onSug
       if(previous.size)shuffled.sort((a,b)=>(previous.get(a.id)??Infinity)-(previous.get(b.id)??Infinity))
       order.current=shuffled.map(venue=>venue.id)
       setVenues(shuffled);setStatus('ready')
-    } catch {if(request===version.current){setVenues([]);setStatus('error')}}
-  },[meetupId,postId,endsAt])
+    } catch {if(!signal.aborted&&request===version.current)setStatus(current=>current==='ready'?'ready':'error')}
+  }),[meetupId,postId,endsAt])
   useEffect(()=>{
     const tick=()=>setEnded(!venueSuggestionsActive(endsAt))
     tick()
@@ -52,18 +54,19 @@ export function VenueSuggestions({meetupId,postId,endsAt,collapsible=false,onSug
     return()=>{window.clearInterval(timer);window.removeEventListener('focus',tick);window.removeEventListener('upcatch:native-resume',tick);document.removeEventListener('visibilitychange',tick)}
   },[endsAt])
   useEffect(()=>{
-    order.current=[];setVenues([]);void load()
-    const focus=()=>{void load()}
-    const visible=()=>{if(document.visibilityState==='visible')void load()}
+    if(collapsible&&!expanded)return
+    order.current=[];void load().catch(()=>undefined)
+    const focus=()=>{void load().catch(()=>undefined)}
+    const visible=()=>{if(document.visibilityState==='visible')focus()}
     window.addEventListener('focus',focus);window.addEventListener('upcatch:native-resume',focus);document.addEventListener('visibilitychange',visible)
-    return()=>{version.current++;window.removeEventListener('focus',focus);window.removeEventListener('upcatch:native-resume',focus);document.removeEventListener('visibilitychange',visible)}
-  },[load])
+    return()=>{version.current++;read.current.cancel();window.removeEventListener('focus',focus);window.removeEventListener('upcatch:native-resume',focus);document.removeEventListener('visibilitychange',visible)}
+  },[load,collapsible,expanded])
 
   if(ended||status==='hidden')return null
   return <section aria-label="Suggested meeting places" className="min-w-0 rounded-2xl border border-primary/15 bg-primary/5 p-2.5">
     <div className="flex items-center justify-between gap-2">
-      {collapsible?<button type="button" aria-expanded={expanded} aria-controls={panelId} onClick={()=>{setExpanded(!expanded);if(!expanded)void load()}} className="press flex min-h-10 min-w-0 flex-1 items-center justify-between gap-2 text-sm font-bold text-primary"><span className="flex items-center gap-1.5"><MapPin className="size-4" aria-hidden="true" />Suggest a location</span><ChevronDown className={`size-4 shrink-0 transition-transform motion-reduce:transition-none ${expanded?'rotate-180':''}`} aria-hidden="true" /></button>:<p className="flex items-center gap-1.5 text-xs font-bold text-primary"><MapPin className="size-3.5" aria-hidden="true" />Meet here?</p>}
-      {(!collapsible||expanded)&&<button type="button" onClick={()=>{order.current=[];void load()}} disabled={status==='loading'} aria-label="Refresh venue suggestions" className="press grid size-8 place-items-center rounded-full text-primary disabled:opacity-50"><RefreshCw className="size-3.5" aria-hidden="true" /></button>}
+      {collapsible?<button type="button" aria-expanded={expanded} aria-controls={panelId} onClick={()=>{setExpanded(!expanded);if(!expanded)void load().catch(()=>undefined)}} className="press flex min-h-10 min-w-0 flex-1 items-center justify-between gap-2 text-sm font-bold text-primary"><span className="flex items-center gap-1.5"><MapPin className="size-4" aria-hidden="true" />Suggest a location</span><ChevronDown className={`size-4 shrink-0 transition-transform motion-reduce:transition-none ${expanded?'rotate-180':''}`} aria-hidden="true" /></button>:<p className="flex items-center gap-1.5 text-xs font-bold text-primary"><MapPin className="size-3.5" aria-hidden="true" />Meet here?</p>}
+      {(!collapsible||expanded)&&<button type="button" onClick={()=>{order.current=[];void load().catch(()=>undefined)}} disabled={status==='loading'} aria-label="Refresh venue suggestions" className="press grid size-8 place-items-center rounded-full text-primary disabled:opacity-50"><RefreshCw className="size-3.5" aria-hidden="true" /></button>}
     </div>
     <div id={panelId} hidden={collapsible&&!expanded} className="pt-2">
     {status==='loading'&&<p role="status" className="py-2 text-xs text-muted-foreground">Finding places for your catch-up...</p>}

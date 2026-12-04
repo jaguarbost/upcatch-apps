@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import ts from 'typescript'
+import { networkWork, messageDelivery } from './client-test-modules.mjs'
 
 const nudgeExpiry = {}
 new Function('exports', ts.transpileModule(await readFile('lib/nudge-expiry.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)(nudgeExpiry)
@@ -9,10 +10,11 @@ const venueSuggestions = {}
 new Function('exports', ts.transpileModule(await readFile('lib/venue-suggestions.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)(venueSuggestions)
 
 // Exercise component events and effects without claiming an installed-device test.
-async function fixture(path, imports = {}) {
+export async function fixture(path, imports = {}) {
   let cursor = 0
   const slots = [], pending = []
   const react = {
+    StrictMode:'StrictMode',Suspense:'Suspense',lazy:()=> 'UpCatchApp',
     createContext: () => ({ Provider: 'ContextProvider' }),
     useMemo: fn => fn(),
     useId: () => 'test-panel',
@@ -31,7 +33,11 @@ async function fixture(path, imports = {}) {
         pending.push(() => { previous?.cleanup?.(); slots[index] = { deps, cleanup: effect() } })
       }
     },
-    useCallback: callback => callback,
+    useCallback(callback,deps) {
+      const index=cursor++,previous=slots[index]
+      if(!previous||deps?.some((value,i)=>!Object.is(value,previous.deps[i])))slots[index]={deps,value:callback}
+      return slots[index].value
+    },
   }
   const jsx = (type, props) => ({ type, props })
   const mocks = {
@@ -50,6 +56,8 @@ async function fixture(path, imports = {}) {
     './venue-suggestions': { VenueSuggestions: 'VenueSuggestions' },
     './discovery-plans': { DiscoveryPlans: 'DiscoveryPlans' },
     '@/lib/venue-suggestions': venueSuggestions,
+    '@/lib/network-work': networkWork,
+    '@/lib/message-delivery': messageDelivery,
     ...imports,
   }
   const compiled = ts.transpileModule(await readFile(path, 'utf8'), {
@@ -61,16 +69,19 @@ async function fixture(path, imports = {}) {
     return mocks[name]
   }, exports)
   return {
-    render(name, props = {}) { cursor = 0; const tree = exports[name](props); for (const effect of pending.splice(0)) effect(); return tree },
+    render(name, props = {}) {
+      for(const target of [global.window,global.document])if(target){target.addEventListener??=()=>{};target.removeEventListener??=()=>{}}
+      cursor = 0; const tree = exports[name](props); for (const effect of pending.splice(0)) effect(); return tree
+    },
     close() { for (const slot of slots) slot?.cleanup?.() },
   }
 }
-function nodes(tree) {
+export function nodes(tree) {
   if (!tree || typeof tree !== 'object') return []
   if (Array.isArray(tree)) return tree.flatMap(nodes)
   return [tree, ...nodes(tree.props?.children)]
 }
-function text(tree) {
+export function text(tree) {
   if (Array.isArray(tree)) return tree.map(text).join('')
   if (tree && typeof tree === 'object') return text(tree.props?.children)
   return tree == null || tree === false ? '' : String(tree)
@@ -85,11 +96,13 @@ test('Discover loads live plans, opens native tickets and browses another city w
   global.document = { visibilityState: 'visible' }
   t.after(() => Object.assign(global, before))
   const calls = [], opened = []
+  let finishPlans
   const event = { id: 'event-a', title: 'Music night', description: 'Live music', category: 'Music', venue_name: 'Concert hall', starts_at: '2099-01-01T19:00:00Z', ends_at: '2099-01-01T22:00:00Z', ticket_url: 'https://example.com/tickets' }
   const plan = { post_id: 'post-a', starts_at: '2099-01-02T19:00:00Z', is_mine: false, post_status: 'open', request_status: null }
   const query = { select() { return this }, eq() { return this }, gte() { return this }, order() { return this }, limit: async () => ({ data: [event] }) }
   const client = { from: () => query, rpc: async (name, args) => {
     calls.push([name, args])
+    if(name==='list_scheduled_posts')return new Promise(resolve=>{finishPlans=resolve})
     return { data: name === 'list_discovery_cities' ? [{ id: 'home', name: 'Manchester', timezone: 'Europe/London' }, { id: 'other', name: 'London', timezone: 'Europe/London' }] : name === 'list_scheduled_posts' ? [plan] : name === 'list_discovery_city_events' ? [{ ...event, title: 'London night' }] : [] }
   } }
   const live = { cityId: 'home', cityName: 'Manchester', timezone: 'Europe/London' }
@@ -107,6 +120,9 @@ test('Discover loads live plans, opens native tickets and browses another city w
   view.render('EventDiscoveryScreen'); await new Promise(setImmediate)
   let tree = view.render('EventDiscoveryScreen')
   assert.ok(text(tree).includes('Music night'))
+  assert.equal(text(tree).includes('Member coffee'),false,'Catalogue renders while member-plan page is still stalled')
+  finishPlans({data:[plan]});await new Promise(setImmediate)
+  tree=view.render('EventDiscoveryScreen')
   assert.ok(text(tree).includes('Member coffee'))
   nodes(tree).find(node => node.type === 'button' && text(node).includes('Get tickets')).props.onClick()
   assert.deepEqual(opened, ['https://example.com/tickets'])
@@ -157,7 +173,7 @@ test('event friend picker caps selected recipients and preserves selection after
     '@/lib/supabase/client': { createClient: () => ({ rpc: async (name, args) => {
       calls.push([name, args])
       if (name === 'list_discovery_friends') return { data: Array.from({ length: 15 }, (_, i) => ({ id: 'friend-' + i, name: 'Friend ' + i, invited: i === 0 })) }
-      return ++attempts === 1 ? { error: { message: 'Offline' } } : { error: null }
+      return ++attempts === 1 ? { error: { code:'23514',message: 'Rejected' } } : { error: null }
     } }) },
     '@/lib/discovery-events': { discoveryCover: () => '/placeholder.svg' },
     './app-provider': { useUpCatch: () => ({ state: { live: { memberId: 'me' } } }) },
@@ -180,6 +196,29 @@ test('event friend picker caps selected recipients and preserves selection after
   assert.equal(sent[0].includes('friend-0'), false)
   assert.deepEqual(calls.filter(([name]) => name === 'invite_discovery_friends')[0][1].p_friends, sent[0])
   view.close()
+})
+
+test('lost event-invitation response is checked against saved recipients without sending duplicate invitations',async()=>{
+  messageDelivery.clearMessageDelivery()
+  let saved=false,writes=0,confirmed=[]
+  const props={event:{id:'lost-event'},invited:[],onClose(){},onSent:ids=>{confirmed=ids}}
+  const view=await fixture('components/upcatch/event-invite-sheet.tsx',{
+    '@/lib/supabase/client':{createClient:()=>({rpc:async name=>{
+      if(name==='list_discovery_friends')return {data:[{id:'b',name:'Sam',invited:saved}]}
+      writes++;saved=true;throw TypeError('Reply lost after saving')
+    }})},
+    '@/lib/discovery-events':{discoveryCover:()=>'/placeholder.svg'},
+    './app-provider':{useUpCatch:()=>({state:{live:{memberId:'isolated-simulation'}}})},
+  })
+  view.render('EventInviteSheet',props);await new Promise(setImmediate)
+  let tree=view.render('EventInviteSheet',props)
+  nodes(tree).find(node=>node.type==='input'&&node.props.type==='checkbox').props.onChange({target:{checked:true}})
+  tree=view.render('EventInviteSheet',props)
+  nodes(tree).find(node=>node.type==='PrimaryButton').props.onClick();await new Promise(setImmediate)
+  tree=view.render('EventInviteSheet',props)
+  nodes(tree).find(node=>node.type==='PrimaryButton').props.onClick();await new Promise(setImmediate)
+  assert.deepEqual(confirmed,['b']);assert.equal(writes,1)
+  view.close();messageDelivery.clearMessageDelivery()
 })
 
 test('native pending invite opens the incoming request list and refreshes state without confirming friendship', async t => {
@@ -774,9 +813,10 @@ test('timed nudge cards restore persisted countdowns, block active duplicates an
 test('notification inbox expires only nudges and routes an active row straight to its private chat', async t => {
   let clock = Date.parse('2026-11-21T10:00:00Z')
   t.mock.method(Date, 'now', () => clock)
-  const previousWindow = global.window
+  const previousWindow = global.window,previousDocument=global.document
+  global.document={visibilityState:'visible',addEventListener(){},removeEventListener(){}}
   global.window = { setInterval: () => 1, clearInterval() {}, addEventListener() {}, removeEventListener() {} }
-  t.after(() => { global.window = previousWindow })
+  t.after(() => { global.window = previousWindow;global.document=previousDocument })
   const peer = '11111111-1111-4111-8111-111111111111', chats = []
   const base = { destination: 'nudges', peer_id: peer, read_at: new Date(clock).toISOString(), body: 'Tap to chat' }
   const items = [

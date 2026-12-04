@@ -30,7 +30,7 @@ export class NativeSessionManager {
     if (!data.session) {
       // A session may have expired while the app was closed. Remove any old
       // push binding and private UI state before showing sign-in.
-      await this.detachPush()
+      void this.detachPush().catch(()=>undefined)
       await this.identityStore.removeItem(ACTIVE_MEMBER_KEY)
       this.member = null
       await this.clearAccountState()

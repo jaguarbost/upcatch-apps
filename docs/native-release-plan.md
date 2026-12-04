@@ -6,6 +6,13 @@
 
 **Architecture:** Keep one deployed UpCatch backend and the existing Supabase project. The iOS and Android packages are separate clients of that backend; they must not create another database or copy server secrets into the binary. The current `CAPACITOR_SERVER_URL` setting is for device development only.
 
+## Startup and poor reception — 2.0.10/build 16 — 2026-12-04
+
+- Added prompt native-splash dismissal and the requested main app icon, bounded/deduplicated startup, recoverable cold-start failures and retained verified UI during temporary foreground outages. Preserved mandatory identity/onboarding checks and matching's uncached three-second active polling.
+- Separated live status from schedules/chats, load only the open scheduled chat, publish Discover progressively, guard stale/overlapping reads and ambiguous writes, retain failed message drafts, and reduce optional map/photo/venue traffic. Initial startup entry is 512,316 bytes versus 836,505 previously (about 39% smaller); no device launch-time claim is made.
+- Typecheck, 129 native tests, 298 isolated local database checks, image checks, 13 push tests, production Next/Vite builds, native sync and release checks passed. Mocked local Chrome recovery checks passed at 390×844 and 320×568. Physical-device and iOS archive checks remain unavailable, so milestones stay 25% (3/12).
+- An authorized hosted pairing check used only three verified isolated test accounts before the user's subsequent production-data restriction. It left them offline and unreserved; no further hosted writes followed the restriction. No web edits, migrations or deployment were performed. See [native-poor-reception-validation.md](native-poor-reception-validation.md) for exact scope, test evidence, cleanup and release limitations.
+
 ## Discover and web screen parity — 2.0.9/build 15 — 2026-11-29
 
 - Adapted the web Discover feed, filters/city browsing, ticket links, friend invitation picker, scheduled interests, profile ordering, notification read controls and compact meetup header. Retained native auth, onboarding, QR/camera recovery, OneSignal, existing appearance preference values and event schedules in friend Messages/My meetups. The web project was read only; no database or hosted deployment occurred.

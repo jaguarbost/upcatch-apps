@@ -1,7 +1,8 @@
 'use client'
 
 import { ArrowLeft, Bell, CheckCheck, ChevronRight, Inbox } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { SingleRead, pollReads, readWithSignal } from '@/lib/network-work'
 import { createClient } from '@/lib/supabase/client'
 import { useUpCatch, type Tab } from './app-provider'
 import { useNudgeClock } from './use-nudge-clock'
@@ -27,26 +28,27 @@ export function NotificationsScreen() {
   const [loading, setLoading] = useState(Boolean(state.live))
   const [error, setError] = useState('')
   const [markingAll,setMarkingAll] = useState(false)
+  const request=useRef(new SingleRead())
   const now = useNudgeClock()
   const visibleItems = items.filter(item => item.destination !== 'nudges' || nudgeTimeLeft(item.created_at, now) > 0)
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(() => request.current.run(async signal => {
     if (!state.live) { setLoading(false); return }
-    const { data, error: queryError } = await createClient().from('member_notifications')
+    try {
+    const { data, error: queryError } = await readWithSignal(createClient().from('member_notifications')
       .select('id,title,body,destination,chat,post_id,peer_id,created_at,read_at')
-      .order('created_at', { ascending: false }).limit(50)
-    if (queryError) setError('Notifications could not be loaded. Please try again.')
+      .order('created_at', { ascending: false }).limit(50),signal)
+    if(signal.aborted)return
+    if (queryError) {setError('Notifications could not be loaded. Please try again.');throw queryError}
     else { setItems((data ?? []) as Notification[]); setError('') }
-    setLoading(false)
-  }, [state.live])
+    } finally{if(!signal.aborted)setLoading(false)}
+  }), [state.live])
 
   useEffect(() => {
-    void refresh()
-    const onFocus = () => { void refresh() }
-    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void refresh() }, 10000)
+    const loop=pollReads(async()=>{await refresh()},10000)
+    const onFocus = () => loop.wake()
     window.addEventListener('focus', onFocus)
-    window.addEventListener('upcatch:native-resume', onFocus)
-    return () => { window.clearInterval(timer); window.removeEventListener('focus', onFocus); window.removeEventListener('upcatch:native-resume', onFocus) }
+    return () => { loop.stop();request.current.cancel();window.removeEventListener('focus', onFocus) }
   }, [refresh])
 
   const markAllRead=async()=>{
@@ -60,7 +62,7 @@ export function NotificationsScreen() {
       setItems(current=>current.map(item=>item.read_at?item:{...item,read_at:readAt}))
       window.dispatchEvent(new Event('upcatch:notifications-updated'))
       actions.showToast('All notifications marked as read.')
-      await refresh()
+      void refresh().catch(()=>undefined)
     } catch {setError('Connection lost. Please try again.')}
     finally {setMarkingAll(false)}
   }

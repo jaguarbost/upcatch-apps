@@ -33,8 +33,9 @@ export class MobileApi {
   }
 
   private async request(path: string, init: RequestInit = {}) {
-    const { data: { session }, error } = await this.auth.getSession()
-    if (error || !session) throw new MobileApiError(401, 'Sign in to continue.')
+    const { data: { session }, error } = await this.authResult(this.auth.getSession())
+    if (error) throw new MobileApiError(error.status === 400 || error.status === 401 || error.status === 403 ? 401 : 503, 'Your sign-in could not be checked. Please retry.')
+    if (!session) throw new MobileApiError(401, 'Sign in to continue.')
     const memberId = session.user.id
 
     const call = async (token: string) => {
@@ -47,7 +48,11 @@ export class MobileApi {
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
         return await Promise.race([
-          this.send(`${this.origin}/api/mobile/${path}`, { ...init, headers, cache: 'no-store', signal: controller.signal }),
+          (async()=>{
+            const response=await this.send(`${this.origin}/api/mobile/${path}`, { ...init, headers, cache: 'no-store', signal: controller.signal })
+            const bytes=await response.arrayBuffer()
+            return new Response([204,205,304].includes(response.status)?null:bytes,{status:response.status,statusText:response.statusText,headers:response.headers})
+          })(),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => {
               reject(new MobileApiError(0, path === 'profile-photo'
@@ -68,13 +73,18 @@ export class MobileApi {
 
     let response = await call(session.access_token)
     if (response.status === 401) {
-      const refreshed = await this.auth.refreshSession()
-      if (refreshed.error || !refreshed.data.session) throw new MobileApiError(401, 'Sign in to continue.')
+      const refreshed = await this.authResult(this.auth.refreshSession())
+      if (refreshed.error) {
+        const status = refreshed.error.status
+        throw new MobileApiError(status === 400 || status === 401 || status === 403 ? 401 : 503, 'Your sign-in could not be refreshed. Please retry.')
+      }
+      if (!refreshed.data.session) throw new MobileApiError(401, 'Sign in to continue.')
       if (refreshed.data.session.user.id !== memberId) throw new MobileAccountChangedError()
       response = await call(refreshed.data.session.access_token)
     }
 
-    const { data: { session: current } } = await this.auth.getSession()
+    const { data: { session: current }, error:currentError } = await this.authResult(this.auth.getSession())
+    if(currentError)throw new MobileApiError(503,'Your account could not be checked. Please retry.')
     if (!current || current.user.id !== memberId) throw new MobileAccountChangedError()
     if (!response.ok) {
       const body = await this.readJson<{ error?: unknown }>(response).catch(() => null)
@@ -85,6 +95,12 @@ export class MobileApi {
 
   private async json<T>(path: string, init?: RequestInit): Promise<T> {
     return this.request(path, init).then(response => this.readJson<T>(response))
+  }
+
+  private async authResult<T>(work:PromiseLike<T>):Promise<T> {
+    let timer:ReturnType<typeof setTimeout>|undefined
+    try{return await Promise.race([work,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new MobileApiError(503,'Sign-in is temporarily unavailable. Please retry.')),15000)})])}
+    finally{clearTimeout(timer)}
   }
 
   private async readJson<T>(response: Response): Promise<T> {

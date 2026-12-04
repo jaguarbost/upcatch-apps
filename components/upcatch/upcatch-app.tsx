@@ -78,7 +78,7 @@ function Shell() {
 
   return (
     <>
-      {state.tab !== 'discover' && <div className="absolute inset-0 z-0">
+      {(state.tab === 'map' || picking) && <div className="absolute inset-0 z-0">
         <MapCanvas
           recenterKey={state.recenterKey}
           center={state.locationCenter}

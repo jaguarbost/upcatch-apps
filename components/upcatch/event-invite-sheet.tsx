@@ -6,6 +6,8 @@ import { createClient } from '@/lib/supabase/client'
 import { discoveryCover, type DiscoveryEvent } from '@/lib/discovery-events'
 import { useUpCatch } from './app-provider'
 import { PersonAvatar, PrimaryButton } from './primitives'
+import { pendingEventInvites } from '@/lib/message-delivery'
+import { readWithSignal } from '@/lib/network-work'
 
 type InviteFriend = { id: string; name: string; photo: string; initials: string; invited: boolean }
 
@@ -25,25 +27,40 @@ export function EventInviteSheet({ event, invited, onClose, onSent }: {
   useEffect(() => { dialog.current?.showModal() }, [])
   useEffect(() => {
     let active = true
+    const controller=new AbortController()
     if (!signedIn) { setLoading(false); setError('Sign in to invite your friends.'); return }
     void (async () => {
       try {
-      const { data, error } = await createClient().rpc('list_discovery_friends', { p_event: event.id })
+      const { data, error } = await readWithSignal(createClient().rpc('list_discovery_friends', { p_event: event.id }),controller.signal)
       if (!active) return
       if (error) setError('Friends could not be loaded. Close this window and try again.')
       else setFriends((data ?? []).map((friend: { id: string; name: string; invited: boolean }) => ({ ...friend, photo: '/api/friend-photo?id=' + encodeURIComponent(friend.id), initials: friend.name.slice(0, 2).toUpperCase(), invited: friend.invited || invited.includes(friend.id) })))
       setLoading(false)
       } catch { if (active) { setError('Friends could not be loaded. Please close and try again.'); setLoading(false) } }
     })()
-    return () => { active = false }
+    return () => { active = false;controller.abort() }
   }, [event.id, signedIn, invited])
   const visible = friends.filter(friend => friend.name.toLowerCase().includes(query.trim().toLowerCase()))
   async function send() {
     if (working.current || !selected.length || !signedIn) return
     working.current = true; setBusy(true); setError('')
+    const key=state.live!.memberId+':'+event.id
     try {
+        const previous=pendingEventInvites.get(key)
+        if(previous){
+          const {data,error}=await createClient().rpc('list_discovery_friends',{p_event:event.id})
+          if(error)throw Error('Previous invitations could not be checked. Reconnect before retrying.')
+          const invitedIds=new Set<string>((data??[]).filter((friend:{invited:boolean})=>friend.invited).map((friend:{id:string})=>friend.id))
+          pendingEventInvites.delete(key)
+          if(previous.every(id=>invitedIds.has(id))){onSent(previous);return}
+          setFriends(current=>current.map(friend=>({...friend,invited:friend.invited||invitedIds.has(friend.id)})))
+          setSelected(current=>current.filter(id=>!invitedIds.has(id)))
+          setError('Previous invitations checked. Tap Send again to retry the remaining friends.');return
+        }
+        pendingEventInvites.set(key,[...selected])
         const { error } = await createClient().rpc('invite_discovery_friends', { p_event: event.id, p_friends: selected })
-        if (error) throw new Error(error.code === 'P0001' ? error.message : 'Invites could not be sent. Please try again.')
+        if (error) {if(error.code&&/^[0-9A-Z]{5}$/.test(error.code))pendingEventInvites.delete(key);throw new Error(error.code === 'P0001' ? error.message : 'Invites could not be sent. Please try again.')}
+      pendingEventInvites.delete(key)
       void fetch('/api/notifications', { method: 'POST' }).catch(() => undefined)
       onSent(selected)
     } catch (error) { setError(error instanceof Error ? error.message : 'Invites could not be sent. Please try again.') }

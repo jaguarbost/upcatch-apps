@@ -23,6 +23,8 @@ export function PersonAvatar({
       {photo ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
+          loading="lazy"
+          decoding="async"
           src={photo || '/placeholder.svg'}
           alt=""
           className={cn(

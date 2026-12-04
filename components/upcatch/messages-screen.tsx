@@ -9,12 +9,18 @@ import { MessageTimestamp } from './message-timestamp'
 import { VenueSuggestions } from './venue-suggestions'
 import { venueSuggestionMessage } from '@/lib/venue-suggestions'
 import { DiscoveryPlans } from './discovery-plans'
+import { pollReads, readWithSignal } from '@/lib/network-work'
+import { deliverMessage } from '@/lib/message-delivery'
 
 export function MessagesScreen() {
   const { state, actions } = useUpCatch()
   const [draft, setDraft] = useState('')
   const [friendMessages, setFriendMessages] = useState<Message[]>([])
   const [friendError, setFriendError] = useState('')
+  const [sending,setSending]=useState(false)
+  const sendPending=useRef<string|null>(null)
+  const draftRef=useRef(draft)
+  draftRef.current=draft
   const listRef = useRef<HTMLDivElement>(null)
   const messageInput = useRef<HTMLInputElement>(null)
   const activeFriend = useRef(state.friendChatId)
@@ -25,25 +31,30 @@ export function MessagesScreen() {
     : state.messageTarget === 'scheduled' && selectedPlan ? 'scheduled' : state.friendChatId ? 'friend' : null
   const messages = target === 'live' ? state.messages : target === 'scheduled' ? state.scheduledMessageMap[selectedPlan!.post_id]??[] : target === 'friend' ? friendMessages : []
   const partner = target === 'live' ? state.meetup?.person.name : target === 'scheduled' ? selectedPlan?.partner_name : friend?.person.name ?? 'Friend'
+  const conversation=target+':'+(target==='friend'?state.friendChatId:target==='scheduled'?selectedPlan?.post_id:state.liveMatch?.id)
+  const activeConversation=useRef(conversation)
+  activeConversation.current=conversation
 
-  const refreshFriendMessages=useCallback(async()=>{
+  const refreshFriendMessages=useCallback(async(signal?:AbortSignal)=>{
     if(!state.friendChatId)return
-    const {data,error}=await createClient().rpc('list_friend_messages',{p_friend:state.friendChatId})
-    if (activeFriend.current !== state.friendChatId) return
-    if(error){setFriendError(error.code==='P0001'?error.message:'Could not load this chat. Please try again.');return}
+    const query=createClient().rpc('list_friend_messages',{p_friend:state.friendChatId})
+    const {data,error}=await (signal?readWithSignal(query,signal):query)
+    if (signal?.aborted || activeFriend.current !== state.friendChatId) return
+    if(error){setFriendError(error.code==='P0001'?error.message:'Could not load this chat. Please try again.');throw error}
     setFriendMessages(((data??[]) as Array<{id:number;body:string;sender_is_me:boolean;created_at:string}>).map(message=>({id:message.id,from:message.sender_is_me?'me':'them',text:message.body,created_at:message.created_at})))
     setFriendError('')
   },[state.friendChatId])
   useEffect(()=>{
     setFriendMessages([]);setFriendError('')
     if(!state.friendChatId)return
-    void refreshFriendMessages()
-    const timer=window.setInterval(()=>{void refreshFriendMessages()},5000)
-    return()=>window.clearInterval(timer)
+    const loop=pollReads(refreshFriendMessages,5000)
+    const updated=()=>loop.wake()
+    window.addEventListener('upcatch:messages-updated',updated)
+    return()=>{loop.stop();window.removeEventListener('upcatch:messages-updated',updated)}
   },[state.friendChatId,refreshFriendMessages])
   const lastId = messages.at(-1)?.id
   useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight }) }, [target, lastId])
-  useEffect(() => { setDraft('') }, [target, state.friendChatId, selectedPlan?.post_id])
+  useEffect(() => { setDraft('');setSending(false) }, [conversation])
   const venueContextId=target==='live'?state.liveMatch?.id:target==='scheduled'?selectedPlan?.post_id:undefined
   const pendingVenue=state.venueSuggestion
   const clearVenueSuggestion=actions.clearVenueSuggestion
@@ -54,17 +65,29 @@ export function MessagesScreen() {
   },[pendingVenue,target,venueContextId,clearVenueSuggestion])
   const hasAny = Boolean(state.meetup || state.scheduledPlans.length || state.friends.length || state.history.length)
 
-  function send() {
+  async function send() {
     const text = draft.trim()
-    if (!text || !target) return
-    if (target === 'live') actions.sendMessage(text)
-    else if(target === 'scheduled') actions.sendScheduledMessage(text,selectedPlan?.post_id)
-    else if(state.friendChatId)void createClient().rpc('send_friend_message',{p_friend:state.friendChatId,p_text:text}).then(async({error})=>{
-      if(error){setFriendError(error.code==='P0001'?error.message:'Message could not be sent.');return}
-      void fetch('/api/notifications',{method:'POST'}).catch(()=>undefined)
-      await refreshFriendMessages()
-    })
-    setDraft('')
+    if (!text || !target || sendPending.current===conversation) return
+    sendPending.current=conversation;setSending(true)
+    const peer=state.friendChatId
+    try {
+      let saved: boolean | void
+      if (target === 'live') saved=await actions.sendMessage(text)
+      else if(target === 'scheduled') saved=await actions.sendScheduledMessage(text,selectedPlan?.post_id)
+      else {
+        if(!peer||!state.live)return
+        const client=createClient()
+        let reason=''
+        const result=await deliverMessage(state.live.memberId,'friend:'+peer,text,Math.max(0,...friendMessages.map(m=>m.id)),()=>client.rpc('send_friend_message',{p_friend:peer,p_text:text}),async()=>{
+          const {data,error}=await client.rpc('list_friend_messages',{p_friend:peer});if(error)throw error;return data??[]
+        },message=>{reason=message})
+        saved=result==='saved'
+        if(!saved)setFriendError(reason||(result==='retry'?'Previous send checked. Tap Send again to retry.':result==='uncertain'?'Delivery not confirmed. Reconnect and check before retrying.':'Message could not be sent. Please retry.'))
+        else {setFriendError('');void fetch('/api/notifications',{method:'POST'}).catch(()=>undefined);window.dispatchEvent(new Event('upcatch:messages-updated'))}
+      }
+      if(saved!==false && draftRef.current.trim()===text && activeConversation.current===conversation)setDraft('')
+    } catch {if(activeConversation.current===conversation)setFriendError('Message not confirmed. Your draft has been kept.')}
+    finally{if(sendPending.current===conversation){sendPending.current=null;setSending(false)}}
   }
 
   return <main className="absolute inset-0 z-20 flex flex-col bg-background animate-in fade-in duration-200">
@@ -95,7 +118,7 @@ export function MessagesScreen() {
       {state.live && ((target==='live'&&state.liveMatch?.status==='confirmed')||target==='scheduled') && venueContextId && <div className="shrink-0 px-4 py-2"><VenueSuggestions collapsible meetupId={target==='live'?venueContextId:undefined} postId={target==='scheduled'?venueContextId:undefined} endsAt={target==='live'?state.liveMatch!.ends_at:selectedPlan!.ends_at} onSuggest={venue=>{setDraft(venueSuggestionMessage(venue));messageInput.current?.focus()}} /></div>}
       <form onSubmit={event => { event.preventDefault(); send() }} className="flex gap-2 border-t border-border bg-card px-4 py-3">
         <input ref={messageInput} value={draft} onChange={event => setDraft(event.target.value)} maxLength={80} aria-label={`Message ${partner}`} placeholder="Write a message…" className="h-12 min-w-0 flex-1 rounded-2xl bg-muted px-4 outline-none focus:ring-2 focus:ring-primary" />
-        <button type="submit" disabled={!draft.trim()} aria-label="Send message" className="press grid size-12 place-items-center rounded-2xl bg-primary text-primary-foreground disabled:opacity-50"><Send className="size-5" aria-hidden="true" /></button>
+        <button type="submit" disabled={!draft.trim()||sending} aria-label="Send message" className="press grid size-12 place-items-center rounded-2xl bg-primary text-primary-foreground disabled:opacity-50"><Send className="size-5" aria-hidden="true" /></button>
       </form>
       <p className="bg-card px-4 pb-2 text-center text-xs text-muted-foreground">Keep phone numbers and other contact details out of chat.</p>
     </div> : <div className="flex flex-1 flex-col gap-2 overflow-y-auto px-4 pb-28 lg:mx-auto lg:w-full lg:max-w-xl">

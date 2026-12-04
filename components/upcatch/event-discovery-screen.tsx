@@ -12,6 +12,7 @@ import styles from './event-discovery.module.css'
 import { Capacitor } from '@capacitor/core'
 import { Browser } from '@capacitor/browser'
 import { openNativeExternalLink } from '@/lib/native/external-links'
+import { deadline, pollReads, readWithSignal } from '@/lib/network-work'
 
 type ReceivedInvite = { id: string; event_id: string; sender_name: string; status: 'pending' | 'accepted'; event_data: DiscoveryEvent }
 const NO_INVITES: string[] = []
@@ -44,6 +45,8 @@ export function EventDiscoveryScreen() {
   const pointer = useRef<{ id: number; x: number; y: number; time: number; delta: number } | null>(null)
   const navigateRef = useRef<(direction: 1 | -1) => void>(() => {})
   const wheelUntil = useRef(0)
+  const catalogueCache=useRef(new Map<string,DiscoveryEvent[]>())
+  const [refreshVersion,setRefreshVersion]=useState(0)
   const city = selectedCity?.name ?? state.live?.cityName ?? 'Manchester'
   const cityId = selectedCity?.id ?? state.live?.cityId
   const homeCity = !selectedCity || selectedCity.id === state.live?.cityId
@@ -53,17 +56,29 @@ export function EventDiscoveryScreen() {
   useEffect(() => {
     if (!signedIn) return
     let active = true
-    void Promise.resolve(createClient().rpc('list_discovery_cities')).then(({ data }) => {
+    const controller=new AbortController()
+    void Promise.resolve(readWithSignal(createClient().rpc('list_discovery_cities'),controller.signal)).then(({ data,error }) => {
+      if(error)throw error
       if (active) setCities((data ?? []).map((item: { id: string; name: string; timezone: string; country_code: string }) => ({ ...item, name: item.name, country_code: item.country_code })))
     }).catch(() => { if (active) actions.showToast('Cities could not be loaded. Please try again.') })
-    return () => { active = false }
+    return () => { active = false;controller.abort() }
   }, [signedIn, state.live?.cityId])
 
   useEffect(() => {
     let active = true
-    setLoading(true); setError(''); setPlansNotice('')
+    const controller=new AbortController()
+    const key=cityId??city
+    setError(''); setPlansNotice('')
     const verified = city === 'Manchester' ? manchesterDiscoveryEvents() : []
-    setEvents(verified)
+    const cached=catalogueCache.current.get(key)??verified
+    let published=cached.filter(event=>!event.member_plan)
+    let custom=cached.filter(event=>event.member_plan)
+    setEvents(cached);setLoading(cached.length===0)
+    const publish=()=>{
+      if(!active||controller.signal.aborted)return
+      const merged=[...new Map([...published,...custom].map(event=>[event.id,event])).values()].sort((a,b)=>Date.parse(a.starts_at)-Date.parse(b.starts_at))
+      catalogueCache.current.set(key,merged);setEvents(merged);setLoading(false)
+    }
     if (!signedIn) { setLoading(false); return }
     void (async () => {
       try {
@@ -73,53 +88,57 @@ export function EventDiscoveryScreen() {
           const all: ScheduledDiscoveryPost[] = []
           let after: ScheduledDiscoveryPost | undefined
           for (let page = 0; page < 7; page++) {
-            const { data, error } = await client.rpc('list_scheduled_posts', { p_after_starts: after?.starts_at ?? null, p_after_id: after?.post_id ?? null, p_limit: 30, p_intent: null })
+            const { data, error } = await deadline(readWithSignal(client.rpc('list_scheduled_posts', { p_after_starts: after?.starts_at ?? null, p_after_id: after?.post_id ?? null, p_limit: 30, p_intent: null }),controller.signal),15000,()=>controller.abort())
+            if(!active||controller.signal.aborted)return
             if (error) throw error
             const rows = (data ?? []) as ScheduledDiscoveryPost[]
             all.push(...rows)
+            custom=all.map(scheduledDiscoveryEvent);publish()
             if (rows.length < 30) break
             after = rows.at(-1)
           }
-          return all.map(scheduledDiscoveryEvent)
         }
         const catalogueQuery = homeCity
           ? client.from('discovery_events').select('id,title,description,category,venue_name,address,starts_at,ends_at,price_label,ticket_url,source_url,source_name,verified_at,image_url,date_label')
             .eq('city_id', cityId).eq('status', 'published').gte('ends_at', new Date().toISOString()).order('starts_at').limit(200)
           : client.rpc('list_discovery_city_events', { p_city: cityId })
         const [catalogue, memberPlans] = await Promise.allSettled([
-          catalogueQuery,
+          Promise.resolve(deadline(readWithSignal(catalogueQuery,controller.signal),15000)).then(result=>{
+            if(result.error)throw result.error
+            published=[...new Map([...verified,...(result.data??[]) as DiscoveryEvent[]].map(event=>[event.id,event])).values()]
+            publish()
+          }),
           plans(),
         ])
         if (!active) return
-        const published = catalogue.status === 'fulfilled' && !catalogue.value.error ? (catalogue.value.data ?? []) as DiscoveryEvent[] : []
-        if (!homeCity && (catalogue.status === 'rejected' || catalogue.value.error)) setError('Events in this city could not be loaded. Please try again later.')
-        const custom = memberPlans.status === 'fulfilled' ? memberPlans.value : []
-        const merged = [...new Map([...verified, ...published, ...custom].map(event => [event.id, event])).values()]
-        setEvents(merged.sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at)))
+        if (catalogue.status==='rejected' && !published.length && !custom.length) setError('Events could not be loaded. Please try again later.')
         if (memberPlans.status === 'rejected') setPlansNotice('Member plans could not be loaded. Please refresh to try again.')
       } catch { if (active) setError('Events could not be loaded. Please try again later.') }
       finally { if (active) setLoading(false) }
     })()
-    return () => { active = false }
-  }, [cityId, city, signedIn, homeCity])
+    return () => { active = false;controller.abort() }
+  }, [cityId, city, signedIn, homeCity,refreshVersion])
+
+  useEffect(()=>{
+    const refresh=()=>setRefreshVersion(value=>value+1)
+    window.addEventListener('online',refresh);window.addEventListener('upcatch:native-resume',refresh)
+    return()=>{window.removeEventListener('online',refresh);window.removeEventListener('upcatch:native-resume',refresh)}
+  },[])
 
   useEffect(() => {
     if (!signedIn) return
-    let active = true
-    const load = async () => {
-      try {
-        const { data, error } = await createClient().rpc('my_discovery_invites')
-        if (active && !error) {
+    const loop=pollReads(async signal=>{
+        const { data, error } = await readWithSignal(createClient().rpc('my_discovery_invites'),signal)
+        if(signal.aborted)return
+        if(error)throw error
+        {
           const next = (data ?? []) as ReceivedInvite[]
           setReceived(current => JSON.stringify(current) === JSON.stringify(next) ? current : next)
         }
-      } catch { /* Retain invitations while reconnecting. */ }
-    }
-    void load()
-    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void load() }, 15000)
-    window.addEventListener('upcatch:native-resume', load)
-    window.addEventListener('upcatch:discovery-plans-updated', load)
-    return () => { active = false; window.clearInterval(timer); window.removeEventListener('upcatch:native-resume', load); window.removeEventListener('upcatch:discovery-plans-updated', load) }
+    },15000)
+    const refresh=()=>loop.wake()
+    window.addEventListener('upcatch:discovery-plans-updated',refresh)
+    return()=>{loop.stop();window.removeEventListener('upcatch:discovery-plans-updated',refresh)}
   }, [signedIn])
 
   const visible = useMemo(() => {
@@ -265,7 +284,7 @@ export function EventDiscoveryScreen() {
             style={{ transform: `translate3d(0, ${slot * deckHeight + offset}px, 0)`, transition: transitioning ? 'transform 300ms cubic-bezier(.22,.8,.25,1)' : 'none', zIndex: slot === 0 ? 2 : 1 }}>
             <div className={styles.story}>
               <div className={styles.photo}>
-                <img src={discoveryCover(event)} alt={event.image_url ? event.title : `${event.category} illustration`} draggable={false} className="size-full object-cover" />
+                <img src={discoveryCover(event)} alt={event.image_url ? event.title : `${event.category} illustration`} loading={slot===0?'eager':'lazy'} decoding="async" fetchPriority={slot===0?'high':'low'} draggable={false} className="size-full object-cover" />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent" />
                 <span className="absolute left-4 top-4 rounded-full bg-card/95 px-3 py-1.5 text-[11px] font-extrabold text-primary shadow-sm">{event.category}</span>
                 {event.member_plan ? <div className="absolute bottom-4 left-4 right-4 flex items-center gap-2 rounded-2xl bg-card/95 p-2.5 text-foreground shadow-sm"><img src={`/api/wall-photo?post=${encodeURIComponent(event.member_plan.post_id)}`} alt="" className="size-9 rounded-full object-cover" /><div><p className="text-[10px] text-muted-foreground">Posted by</p><p className="text-sm font-extrabold">{event.member_plan.author_name}{event.member_plan.is_mine ? ' (you)' : ''}</p></div></div> : <span className="absolute bottom-4 left-4 rounded-full bg-live px-3 py-1.5 text-xs font-extrabold text-live-foreground">{event.price_label}</span>}
