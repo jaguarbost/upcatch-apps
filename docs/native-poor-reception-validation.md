@@ -43,5 +43,16 @@ The user subsequently instructed **“dont touch existing user or prod data”**
 
 - `adb devices` showed no connected Android device. No actual Android/iPhone installation, real radio-loss test, background OS suspension test, camera/settings test or physical-device push/tap test was performed.
 - iOS native archive/Swift compilation requires Codemagic/macOS and remains unverified here. Xcode and signing capabilities retain the existing configuration.
-- No new signed AAB, APK or IPA was generated for this task; the previous AAB in the build directory is an older release. No app-store upload or hosted deployment was performed. Rebuild the native binaries to distribute these fixes.
+- The code update ended without a new binary; the follow-up Android AAB build below replaces the older release in the build directory. No APK/IPA, app-store upload or hosted deployment was performed. The iOS binary still needs rebuilding to distribute these fixes.
 - Milestone acceptance remains **25% (3/12)** pending the plan's physical-device and hosted acceptance evidence.
+
+## Signed Android AAB — 2026-12-05
+
+Built native code/assets from `44e0712` using `scripts/build-android-aab.ps1 -Offline -RequireExistingKey`. Reused the existing upload key without displaying or committing credentials.
+
+- Version **2.0.10**, Android versionCode **16**.
+- Exact artifact: `C:\Users\dipti\upcatch-capacitor\android\app\build\outputs\bundle\release\app-release.aab`.
+- Size: **21,929,165 bytes**.
+- SHA-256: `BB52840D3248EC18EE95ADB7750208F76C9FCD6103510292CD62A80536F1C0D3`.
+- Jarsigner verified the signature. Bundletool 1.18.3 validation passed and confirmed version 2.0.10/code 16. SHA-256 comparisons verified the packaged index, startup JavaScript, deferred app JavaScript and native app icon match the final synced assets. The packaged native plugin registry includes SplashScreenPlugin.
+- Native metadata/release checks passed before building. The SDK XML version warning did not fail the build. No device installation, store upload, production-data access or backend change was performed for this follow-up packaging task.
